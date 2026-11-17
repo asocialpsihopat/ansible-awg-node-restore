@@ -1,0 +1,68 @@
+---
+# Подготовка контейнера: mock-юниты wg-quick и bird (реального WireGuard-модуля
+# и сети Cloudflare в контейнере нет; проверяем конфигурацию и оркестрацию).
+# Конфиг warp.conf предзатянут в /etc/wireguard — регистрация в API Cloudflare
+# пропускается (не тестируем внешний сервис).
+- name: Подготовка
+  hosts: all
+  tasks:
+    - name: Каталог конфигов WireGuard
+      ansible.builtin.file:
+        path: /etc/wireguard
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Предзатянуть фикстурный конфиг warp.conf (регистрация пропускается)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/warp.conf"
+        dest: /etc/wireguard/warp.conf
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Развернуть mock-юнит wg-quick@.service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/wg-quick@.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Mock wg-quick для %i (только тесты)
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/bin/true
+
+    - name: Развернуть mock-юнит bird.service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/bird.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Mock bird (только тесты)
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/bin/true
+
+    - name: Копия фикстурного конфига для сверки в тестах
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/warp.conf"
+        dest: /root/warp-fixture.conf
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Установить curl и python3 для скрипта регистрации
+      ansible.builtin.apt:
+        name:
+          - curl
+          - python3
+        state: present
+        update_cache: true
+        cache_valid_time: 600

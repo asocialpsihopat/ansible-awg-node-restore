@@ -1,2 +1,42 @@
 ---
-# Переменные роли warp (см. plan и ТЗ).
+# Роль warp — Cloudflare WARP как нативный WireGuard (WR-01) и BGP-фид
+# antifilter.network через BIRD (WR-02). Порядок запуска и идемпотентность —
+# WR-03. Полный acceptance — ручной (ТЗ A.3): запрос к РФ-ресурсу через warp.
+
+# Пакеты.
+warp_packages:
+  - wireguard-tools
+  - bird2
+
+# Конфиг WARP (нативный wg-quick).
+warp_conf_dir: /etc/wireguard
+warp_conf_path: /etc/wireguard/warp.conf
+warp_conf_mode: "0600"
+warp_service: wg-quick@warp
+warp_endpoint_host: engage.cloudflareclient.com
+warp_endpoint_port: 2408
+
+# Адрес интерфейса и таблица, из которой маршрутизируется РФ-трафик
+# (таблицу НАПОЛНЯЕТ BIRD — импорт российских префиксов; конвенция гайда).
+warp_address_v4: 172.16.0.2/32
+warp_routetable: "{{ routing_table_rf | default(10003) }}"
+
+# Регистрация устройства в Cloudflare WARP (однократная; повторный запуск
+# роли НЕ перерегистрирует — WR-03). Скрипт пишется в /usr/local/sbin.
+warp_register_script: /usr/local/sbin/warp-register.sh
+
+# --- BGP-фид antifilter.network (WR-02) ---
+# Данные BGP-сессии выдаются antifilter.network после регистрации на их
+# стороне. Значения НЕ секрет репозитория, но задаются в inventory/vault
+# (warp_bird_router_id, warp_bird_neighbor_ip, warp_bird_password).
+warp_bird_feed_enabled: true
+warp_bird_conf_path: /etc/bird/bird.conf
+warp_bird_router_id: ""          # обязателен при включённом фиде (assert)
+warp_bird_local_as: 64512        # приватный AS из гайда antifilter
+warp_bird_neighbor_ip: ""        # обязателен при включённом фиде (assert)
+warp_bird_neighbor_as: 64513     # приватный AS antifilter (из их кабинета)
+warp_bird_password: ""           # пароль BGP-сессии из кабинета antifilter
+warp_bird_service: bird
+
+# Основной провайдер entry-сервера.
+warp_main_dev: "{{ routing_main_dev | default('eth0') }}"

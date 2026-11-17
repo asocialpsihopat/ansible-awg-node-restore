@@ -1,2 +1,105 @@
 ---
-# Реализация — на этапе роли warp (см. план).
+# Роль warp — Cloudflare WARP (нативный WireGuard) + BGP-фид antifilter (ТЗ 3.3).
+
+- name: Assert — BGP-фид включён, но нет данных сессии
+  ansible.builtin.assert:
+    that:
+      - warp_bird_router_id | length > 0
+      - warp_bird_neighbor_ip | length > 0
+    fail_msg: >-
+      warp_bird_feed_enabled=true, но не заданы warp_bird_router_id / warp_bird_neighbor_ip.
+      Данные выдаёт кабинет antifilter.network после регистрации; укажите их в
+      inventory (host_vars) или group_vars. Выключите warp_bird_feed_enabled,
+      если фид пока не нужен.
+  when: warp_bird_feed_enabled | bool
+
+- name: Установить пакеты (wireguard-tools, bird2)
+  ansible.builtin.package:
+    name: "{{ warp_packages }}"
+    state: present
+
+# --- WR-01: регистрация WARP (однократная, идемпотентная) ---
+
+- name: Проверить, зарегистрирован ли уже WARP
+  ansible.builtin.stat:
+    path: "{{ warp_conf_path }}"
+  register: warp_conf_stat
+
+- name: Развернуть скрипт регистрации WARP
+  ansible.builtin.template:
+    src: warp-register.sh.j2
+    dest: "{{ warp_register_script }}"
+    owner: root
+    group: root
+    mode: "0750"
+  notify: Перезапустить wg-quick@warp
+
+- name: Зарегистрировать устройство WARP и создать конфиг (только реальный режим)
+  ansible.builtin.command:
+    cmd: "{{ warp_register_script }}"
+  register: warp_register_run
+  changed_when: true
+  when:
+    - not warp_conf_stat.stat.exists
+    - not ansible_check_mode
+
+- name: Assert — конфиг WARP создан
+  ansible.builtin.assert:
+    that: warp_conf_stat.stat.exists or (warp_register_run is defined and warp_register_run.rc == 0)
+    fail_msg: >-
+      Регистрация WARP не удалась (вывод: {{ warp_register_run.stdout | default('') }}).
+      Cloudflare API недоступен? Проверьте сеть и повторите.
+  when: not ansible_check_mode
+
+- name: Развернуть конфиг WARP из локального артефакта (если уже есть на контроллере)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/files/warp.conf"
+    dest: "{{ warp_conf_path }}"
+    owner: root
+    group: root
+    mode: "{{ warp_conf_mode }}"
+  when: warp_conf_local is defined and warp_conf_local | bool
+  notify: Перезапустить wg-quick@warp
+
+- name: Установить права на конфиг WARP
+  ansible.builtin.file:
+    path: "{{ warp_conf_path }}"
+    owner: root
+    group: root
+    mode: "{{ warp_conf_mode }}"
+
+# --- WR-02: BIRD и BGP-фид antifilter.network ---
+
+- name: Каталог конфигов BIRD
+  ansible.builtin.file:
+    path: /etc/bird
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Развернуть конфиг BIRD (импорт РФ-префиксов в таблицу {{ warp_routetable }})
+  ansible.builtin.template:
+    src: bird.conf.j2
+    dest: "{{ warp_bird_conf_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Перезапустить BIRD
+  when: warp_bird_feed_enabled | bool
+
+- name: Включить BIRD
+  ansible.builtin.systemd:
+    name: "{{ warp_bird_service }}"
+    enabled: true
+    state: started
+  when: warp_bird_feed_enabled | bool
+
+# --- WR-03: порядок запуска и идемпотентность ---
+
+- name: Включить и запустить wg-quick@warp
+  ansible.builtin.systemd:
+    name: "{{ warp_service }}"
+    enabled: true
+    state: started
+  when: not ansible_check_mode

@@ -1,0 +1,14 @@
+---
+- name: Перезапустить wg-quick@warp
+  ansible.builtin.systemd:
+    name: "{{ warp_service }}"
+    state: restarted
+
+- name: Перезапустить BIRD
+  ansible.builtin.systemd:
+    name: "{{ warp_bird_service }}"
+    state: restarted
+
+- name: Systemd daemon-reload
+  ansible.builtin.systemd:
+    daemon_reload: true

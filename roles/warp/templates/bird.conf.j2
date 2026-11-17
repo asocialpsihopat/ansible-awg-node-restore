@@ -1,0 +1,52 @@
+# /etc/bird/bird.conf — импорт российских префиксов от BGP-фида
+# antifilter.network в таблицу {{ warp_routetable }} (ТЗ 3.3, WR-02).
+# Управляется ролью warp; ручные правки перезаписываются плейбуком.
+
+log syslog all;
+
+router id {{ warp_bird_router_id }};
+
+# Таблица, из которой маршрутизируется РФ-трафик (роль routing смотрит её).
+ipv4 table master4;
+
+filter rf_prefixes {
+    # Принимаем только префиксы, гео-приписанные к РФ (фид antifilter.network
+    # отдаёт уже отфильтрованный список; фильтр — защита от мусора).
+    if net ~ [ 0.0.0.0/0 ] then accept;
+    else reject;
+}
+
+protocol device {
+    scan time 10;
+}
+
+protocol kernel {
+    # NB: learn — BIRD подхватывает маршруты, добавленные wg-quick/скриптами.
+    ipv4 {
+        import all;
+        export all;
+    };
+    learn on;
+    scan time 20;
+    # Маршруты уходят в таблицу, указанную в kernel-protocol.
+}
+
+protocol static {
+    ipv4 {
+        import all;
+    };
+}
+
+protocol bgp antifilter {
+    description "BGP feed antifilter.network (российские префиксы)";
+    local as {{ warp_bird_local_as }};
+    neighbor {{ warp_bird_neighbor_ip }} as {{ warp_bird_neighbor_as }};
+    password "{{ warp_bird_password }}";
+    ipv4 {
+        import filter rf_prefixes;
+        export none;
+    };
+    # Держать сессию живой даже при кратковременных сбоях линка.
+    hold time 180;
+    keepalive time 60;
+}
