@@ -1,0 +1,11 @@
+# Конфигурация gitleaks. Управляет допущениями сканера; чувствительные
+# пути по-прежнему в .gitignore и карте секретов (CONTRIBUTING.md).
+[allowlist]
+description = "Не настоящие секреты: фикстуры тестов и baseline сканеров"
+# Обоснование: в test_obf_verification.yml — фикстуры со строками
+# REDACTED-FIXTURE (плейсхолдеры, не ключи); в .secrets.baseline —
+# хэши зафиксированных false positive detect-secrets, это его формат.
+paths = [
+  '''\.secrets\.baseline$''',
+  '''tests/test_obf_verification\.yml$''',
+]

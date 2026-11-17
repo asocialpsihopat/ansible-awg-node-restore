@@ -1,0 +1,115 @@
+---
+# Тест AWG-05: проверяет РЕАЛЬНЫЙ код сравнения обфускации
+# (roles/amneziawg/tasks/compare-obfuscation.yml) на фикстурах.
+# Запуск: ansible-playbook tests/test_obf_verification.yml --connection=local
+# (из pytest: tests/test_obf_verification.py)
+
+- name: Тест побайтовой верификации обфускации (AWG-05)
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    expected_obfuscation_keys: [Jc, Jmin, Jmax, S1, S2, S3, S4, H1, H2, H3, H4]
+    optional_obfuscation_keys: [I1, I2, I3, I4, I5]
+
+    # Фикстура: эталонный и восстановленный конфиги (совпадают).
+    amneziawg_obf_reference: |
+      [Interface]
+      PrivateKey = REDACTED-FIXTURE-PRIVATE-KEY
+      Address = 10.8.1.0/24
+      Jc = 4
+      Jmin = 40
+      Jmax = 70
+      S1 = 15
+      S2 = 94
+      S3 = 49
+      S4 = 9
+      H1 = 1
+      H2 = 2
+      H3 = 3
+      H4 = 4
+      [Peer]
+      PublicKey = REDACTED-FIXTURE-PUBLIC-KEY
+      AllowedIPs = 10.8.1.2/32
+
+    # Кейс 1: восстановленный конфиг побайтово совпадает с эталоном.
+    amneziawg_obf_restored_same: "{{ amneziawg_obf_reference }}"
+
+    # Кейс 2: подмена одного параметра (H2) — расхождение ОБЯЗАТЕЛЬНО.
+    amneziawg_obf_restored_tampered: |
+      [Interface]
+      PrivateKey = REDACTED-FIXTURE-PRIVATE-KEY
+      Address = 10.8.1.0/24
+      Jc = 4
+      Jmin = 40
+      Jmax = 70
+      S1 = 15
+      S2 = 94
+      S3 = 49
+      S4 = 9
+      H1 = 1
+      H2 = 999
+      H3 = 3
+      H4 = 4
+      [Peer]
+      PublicKey = REDACTED-FIXTURE-PUBLIC-KEY
+      AllowedIPs = 10.8.1.2/32
+
+  tasks:
+    - name: "Кейс 1 — совпадающий конфиг: расхождений нет"
+      vars:
+        amneziawg_conf_b64: "{{ amneziawg_obf_restored_same | b64encode }}"
+        amneziawg_expected_b64: "{{ amneziawg_obf_reference | b64encode }}"
+        amneziawg_expected: {}
+      ansible.builtin.include_tasks: >-
+        {{ playbook_dir }}/../roles/amneziawg/tasks/compare-obfuscation.yml
+
+    - name: Assert — кейс 1 не дал расхождений
+      ansible.builtin.assert:
+        that: (amneziawg_obf_mismatches | default([])) | length == 0
+        fail_msg: "Побайтово совпадающие конфиги отмечены как расхождение!"
+
+    - name: Сброс накопленных расхождений
+      ansible.builtin.set_fact:
+        amneziawg_obf_mismatches: []
+
+    - name: "Кейс 2 — подменённый H2: расхождение обнаружено"
+      vars:
+        amneziawg_conf_b64: "{{ amneziawg_obf_restored_tampered | b64encode }}"
+        amneziawg_expected_b64: "{{ amneziawg_obf_reference | b64encode }}"
+        amneziawg_expected: {}
+      ansible.builtin.include_tasks: >-
+        {{ playbook_dir }}/../roles/amneziawg/tasks/compare-obfuscation.yml
+
+    - name: Assert — кейс 2 поймал ровно H2
+      ansible.builtin.assert:
+        that: amneziawg_obf_mismatches == ['H2']
+        fail_msg: "Подмена H2 не обнаружена или обнаружено лишнее: {{ amneziawg_obf_mismatches }}"
+
+    - name: Сброс накопленных расхождений
+      ansible.builtin.set_fact:
+        amneziawg_obf_mismatches: []
+
+    - name: Кейс 3 — эталон из group_vars (dict), совпадение
+      vars:
+        amneziawg_conf_b64: "{{ amneziawg_obf_restored_same | b64encode }}"
+        amneziawg_expected_b64: ''
+        amneziawg_expected:
+          Jc: "4"
+          Jmin: "40"
+          Jmax: "70"
+          S1: "15"
+          S2: "94"
+          S3: "49"
+          S4: "9"
+          H1: "1"
+          H2: "2"
+          H3: "3"
+          H4: "4"
+      ansible.builtin.include_tasks: >-
+        {{ playbook_dir }}/../roles/amneziawg/tasks/compare-obfuscation.yml
+
+    - name: Assert — кейс 3 не дал расхождений
+      ansible.builtin.assert:
+        that: (amneziawg_obf_mismatches | default([])) | length == 0
+        fail_msg: "Эталон из group_vars: ложные расхождения: {{ amneziawg_obf_mismatches }}"

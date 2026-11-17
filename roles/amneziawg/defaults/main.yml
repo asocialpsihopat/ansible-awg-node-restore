@@ -1,2 +1,38 @@
 ---
-# Переменные роли amneziawg (см. plan и ТЗ).
+# Роль amneziawg — сервер awg0 (ТЗ 3.1, AWG-01..AWG-06, DoD A.1).
+# Установка через установщик bivlked, восстановление из бэкапа пользователя
+# и ОБЯЗАТЕЛЬНАЯ побайтовая верификация параметров обфускации (AWG-05).
+
+# Пути (серверные).
+amneziawg_conf_path: /etc/amnezia/amneziawg/awg0.conf
+amneziawg_binary_path: /usr/bin/awg
+amneziawg_manage_script: /usr/local/bin/manage_amneziawg.sh
+amneziawg_restore_marker: /var/lib/amneziawg/restore-verified.done
+amneziawg_expected_conf_dir: /tmp/awg-expected
+
+# Бэкап пользователя (симлинк в files/, см. files/README.md).
+amneziawg_backup_src: "{{ playbook_dir }}/files/awg-backup.tar.gz"
+amneziawg_backup_remote: /tmp/awg-backup.tar.gz
+
+# Пакеты AWG-01. linux-headers-amd64 — мета-пакет ядра для DKMS-модуля AmneziaWG.
+amneziawg_packages:
+  - curl
+  - wget
+  - dkms
+  - linux-headers-amd64
+  - ufw
+  - wireguard-tools
+
+# Установщик bivlked (AWG-02): releases/latest/download — не привязываемся
+# к версии (ТЗ п.1). Имя ассета установщика — переменная, т.к. у проекта
+# bivlked она может меняться; проверьте актуальную на странице релизов.
+amneziawg_installer_asset: install.sh
+
+# AWG-03: до двух перезагрузок установщика. Признак «нужна перезагрузка»
+# определяется по выводу установщика (регекс переопределяем при смене текста).
+amneziawg_max_reboots: 2
+amneziawg_reboot_timeout: 900
+amneziawg_reboot_required_regex: '(?i)(необходима|требуется)\s+перезагрузка|please\s+reboot|requires?\s+a?\s*reboot'
+
+# Сервис awg0.
+amneziawg_service: awg-quick@awg0

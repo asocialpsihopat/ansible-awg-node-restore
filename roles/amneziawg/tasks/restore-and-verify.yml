@@ -1,0 +1,112 @@
+---
+# Восстановление awg0 из бэкапа (AWG-04) и побайтовая верификация
+# параметров обфускации (AWG-05, критический инвариант AGENTS.md).
+# Вызывается из main.yml один раз (маркер amneziawg_restore_marker).
+
+# --- Эталон: group_vars, либо извлечение из бэкапа ДО восстановления ---
+
+- name: Фиксация — эталон задан в group_vars
+  ansible.builtin.set_fact:
+    amneziawg_expected_from_vars: >-
+      {{ expected_obfuscation is defined
+         and expected_obfuscation is mapping
+         and (expected_obfuscation | length) > 0 }}
+
+- name: Каталог для эталонного конфига из бэкапа
+  ansible.builtin.file:
+    path: "{{ amneziawg_expected_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: not amneziawg_expected_from_vars | bool
+
+- name: Извлечь awg0.conf из бэкапа (эталон ДО восстановления)  # noqa: command-instead-of-module
+  # Обоснование command-instead-of-module: внутренний путь awg0.conf в бэкапе
+  # неизвестен заранее, а unarchive требует точных имён в include —
+  # извлечение wildcard-путём (*awg0.conf) возможно только tar'ом.
+  ansible.builtin.command:
+    cmd: >-
+      tar -xzf {{ amneziawg_backup_remote }}
+      -C {{ amneziawg_expected_conf_dir }}
+      --wildcards '*awg0.conf'
+  register: amneziawg_expected_extract
+  changed_when: true
+  when: not amneziawg_expected_from_vars | bool
+
+- name: Найти эталонный awg0.conf внутри распакованного бэкапа
+  ansible.builtin.command:
+    cmd: find {{ amneziawg_expected_conf_dir }} -name 'awg0.conf' -print -quit
+  register: amneziawg_expected_find
+  # Обоснование: команда только читает файловую систему.
+  changed_when: false
+  when: not amneziawg_expected_from_vars | bool
+
+- name: Assert — эталонный awg0.conf найден в бэкапе
+  ansible.builtin.assert:
+    that: amneziawg_expected_find.stdout | trim | length > 0
+    fail_msg: >-
+      В бэкапе {{ amneziawg_backup_remote }} нет awg0.conf — верификация
+      обфускации (AWG-05) невозможна, и ТЗ запрещает восстановление без неё.
+  when: not amneziawg_expected_from_vars | bool
+
+# --- Восстановление (AWG-04) ---
+
+- name: Восстановить awg0 через manage_amneziawg.sh restore
+  ansible.builtin.command:
+    cmd: >-
+      {{ amneziawg_manage_script }} restore {{ amneziawg_backup_remote }}
+  register: amneziawg_restore_run
+  changed_when: true
+
+- name: Assert — restore завершился успешно
+  ansible.builtin.assert:
+    that: amneziawg_restore_run.rc == 0
+    fail_msg: >-
+      manage_amneziawg.sh restore завершился с кодом {{ amneziawg_restore_run.rc }};
+      вывод: {{ amneziawg_restore_run.stdout }}{{ amneziawg_restore_run.stderr }}
+
+# --- Верификация обфускации (AWG-05): побайтовое сравнение ---
+
+- name: Прочитать восстановленный конфиг awg0
+  ansible.builtin.slurp:
+    src: "{{ amneziawg_conf_path }}"
+  register: amneziawg_conf_slurp
+
+- name: Прочитать эталонный конфиг (если эталон из бэкапа)
+  ansible.builtin.slurp:
+    src: "{{ amneziawg_expected_find.stdout | trim }}"
+  register: amneziawg_expected_slurp
+  when: not amneziawg_expected_from_vars | bool
+
+- name: Фиксация входных данных сравнения (общий блок AWG-05)
+  ansible.builtin.set_fact:
+    amneziawg_conf_b64: "{{ amneziawg_conf_slurp.content }}"
+    amneziawg_expected: >-
+      {{ expected_obfuscation if amneziawg_expected_from_vars | bool else {} }}
+    amneziawg_expected_b64: >-
+      {{ amneziawg_expected_slurp.content | default('')
+         if not amneziawg_expected_from_vars | bool else '' }}
+
+- name: Сравнение с эталоном (реализовано в отдельном блоке ради тестов)
+  ansible.builtin.include_tasks: compare-obfuscation.yml
+
+- name: Assert — параметры обфускации побайтово совпадают с эталоном
+  ansible.builtin.fail:
+    msg: >-
+      AWG-05 НАРУШЕН: параметры обфускации в {{ amneziawg_conf_path }} НЕ
+      совпадают с эталоном: {{ amneziawg_obf_mismatches | default([]) }}.
+      Существующие клиентские конфиги сломаются. Проверьте бэкап и
+      manage_amneziawg.sh; перегенерация ключей недопустима (ТЗ,
+      «Критическое требование»).
+  when: (amneziawg_obf_mismatches | default([])) | length > 0
+
+- name: Маркер успешного восстановления и верификации (идемпотентность AWG-06)
+  ansible.builtin.file:
+    path: "{{ amneziawg_restore_marker }}"
+    state: touch
+    owner: root
+    group: root
+    mode: "0644"
+    modification_time: preserve
+    access_time: preserve

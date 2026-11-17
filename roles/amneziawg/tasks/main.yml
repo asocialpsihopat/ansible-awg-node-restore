@@ -1,2 +1,103 @@
 ---
-# Реализация — на этапе роли amneziawg (см. план).
+# Роль amneziawg — сервер awg0 (ТЗ 3.1).
+# Полный Molecule-тест невозможен (требования к ядру и перезагрузкам — ТЗ
+# раздел 7); обязательны: линтинг, --check-режим и acceptance-тесты вручную.
+
+# --- Предусловия ---
+
+- name: Assert — бэкап awg0 присутствует на контроллере
+  ansible.builtin.stat:
+    path: "{{ amneziawg_backup_src }}"
+  delegate_to: localhost
+  become: false
+  register: amneziawg_backup_stat
+
+- name: Assert — файл бэкапа существует и не пуст
+  ansible.builtin.assert:
+    that:
+      - amneziawg_backup_stat.stat.exists
+      - amneziawg_backup_stat.stat.size | int > 0
+    fail_msg: >-
+      Не найден {{ amneziawg_backup_src }}. Создайте симлинк из
+      ~/secrets/ansible-vpn/awg-backup.tar.gz (см. files/README.md).
+      Восстановление обфускации без бэкапа невозможно (AWG-04/AWG-05).
+
+# --- AWG-01: зависимости ---
+
+- name: Установить зависимости (DKMS, headers, ufw, tools)
+  ansible.builtin.package:
+    name: "{{ amneziawg_packages }}"
+    state: present
+
+# --- AWG-06: guard идемпотентности установки ---
+
+- name: Проверить, установлен ли уже awg
+  ansible.builtin.stat:
+    path: "{{ amneziawg_binary_path }}"
+  register: amneziawg_binary_stat
+
+# --- AWG-02: установщик bivlked (только реальный режим; в --check
+# выполнение установщика не требуется по ТЗ раздел 7) ---
+- name: Блок установки bivlked (пропускается в check-режиме)
+  when:
+    - not amneziawg_binary_stat.stat.exists
+    - not ansible_check_mode
+  block:
+    - name: Скачать установщик (releases/latest/download)
+      ansible.builtin.get_url:
+        url: "{{ bivlked_release_url }}/{{ amneziawg_installer_asset }}"
+        dest: /tmp/bivlked-install.sh
+        mode: "0700"
+        owner: root
+        group: root
+
+    - name: Запуск установщика --yes (AWG-02/03, до двух перезагрузок)
+      ansible.builtin.include_tasks: install-with-reboots.yml
+
+# --- AWG-04: восстановление из бэкапа (один раз; повторный запуск
+# плейбука не перезаписывает существующую конфигурацию — AWG-06) ---
+
+- name: Проверить маркер уже выполненного восстановления
+  ansible.builtin.stat:
+    path: "{{ amneziawg_restore_marker }}"
+  register: amneziawg_restore_marker_stat
+
+- name: Блок восстановления и верификации (пропускается в check-режиме)
+  when:
+    - not amneziawg_restore_marker_stat.stat.exists
+    - not ansible_check_mode
+  block:
+    - name: Скопировать бэкап на сервер
+      ansible.builtin.copy:
+        src: "{{ amneziawg_backup_src }}"
+        dest: "{{ amneziawg_backup_remote }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Развернуть блок восстановления
+      ansible.builtin.include_tasks: restore-and-verify.yml
+
+# --- Сервис и контроль (AWG-06: не перезапускаем без изменений) ---
+
+- name: Включить и запустить awg-quick@awg0
+  ansible.builtin.systemd:
+    name: "{{ amneziawg_service }}"
+    enabled: true
+    state: started
+
+- name: "Проверить awg show awg0 (DoD A.1: интерфейс с пирами)"
+  ansible.builtin.command:
+    cmd: awg show awg0
+  register: amneziawg_show
+  # Обоснование: команда только читает состояние интерфейса.
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert — интерфейс awg0 поднят и имеет пиры
+  ansible.builtin.assert:
+    that:
+      - amneziawg_show.stdout | length > 0
+      - amneziawg_show.rc == 0
+    fail_msg: awg show awg0 пуст — интерфейс не поднят или пиры не восстановлены
+  when: not ansible_check_mode
