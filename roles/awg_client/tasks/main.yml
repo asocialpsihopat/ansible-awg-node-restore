@@ -1,2 +1,123 @@
 ---
-# Реализация — на этапе роли awg_client (см. план).
+# Роль awg_client — исходящий туннель awg1 (ТЗ 3.2).
+
+- name: Assert — конфиг awg1 присутствует на контроллере
+  ansible.builtin.stat:
+    path: "{{ awg_client_conf_src }}"
+  delegate_to: localhost
+  become: false
+  register: awg_client_conf_src_stat
+
+- name: Assert — файл конфига существует
+  ansible.builtin.assert:
+    that:
+      - awg_client_conf_src_stat.stat.exists
+      - awg_client_conf_src_stat.stat.size | int > 0
+    fail_msg: >-
+      Не найден {{ awg_client_conf_src }}. Создайте симлинк из
+      ~/secrets/ansible-vpn/awg1.conf (см. files/README.md).
+
+- name: Прочитать исходный конфиг awg1
+  ansible.builtin.slurp:
+    src: "{{ awg_client_conf_src }}"
+  delegate_to: localhost
+  become: false
+  register: awg_client_conf_src_slurp
+
+- name: Фиксация — содержимое исходного конфига awg1
+  ansible.builtin.set_fact:
+    awg_client_conf_content: "{{ awg_client_conf_src_slurp.content | b64decode }}"
+
+- name: Assert — в конфиге awg1 присутствует Table = off (CL-02)
+  ansible.builtin.assert:
+    that: >-
+      awg_client_conf_content
+      | regex_findall('^Table\s*=\s*off', multiline=True) | length > 0
+    fail_msg: >-
+      В {{ awg_client_conf_src }} нет Table = off: без изоляции от policy-routing
+      маршруты туннеля перезапишут правила роли routing (ТЗ CL-02). Добавьте
+      Table = off в [Interface] и повторите.
+
+- name: Извлечь endpoint из конфига awg1
+  ansible.builtin.set_fact:
+    awg_client_endpoint_host: >-
+      {{ awg_client_conf_content | regex_findall('^Endpoint\s*=\s*(\S+):', multiline=True) | first | default('', true) }}
+    awg_client_endpoint_port: >-
+      {{ awg_client_conf_content | regex_findall('^Endpoint\s*=\s*\S+:(\d+)', multiline=True) | first | default('', true) }}
+
+- name: Assert — endpoint задан в конфиге awg1
+  ansible.builtin.assert:
+    that:
+      - awg_client_endpoint_host | length > 0
+      - awg_client_endpoint_port | length > 0
+    fail_msg: В {{ awg_client_conf_src }} нет строки Endpoint = host:port.
+
+- name: Фиксация — IP endpoint AWG1 (литерал без DNS-резолва)
+  ansible.builtin.set_fact:
+    awg1_endpoint_ip: "{{ awg_client_endpoint_host }}"
+  when: awg_client_endpoint_host | regex_findall('^\d+\.\d+\.\d+\.\d+$') | length > 0
+
+- name: Разрешить endpoint-домен в IP (критично для защиты от петли CL-05/RT-06)
+  ansible.builtin.command:
+    cmd: getent hosts {{ awg_client_endpoint_host }}
+  register: awg_client_endpoint_resolve
+  # Обоснование: команда только читает DNS.
+  changed_when: false
+  failed_when: awg_client_endpoint_resolve.rc != 0
+  when: awg1_endpoint_ip | default('') | length == 0
+
+- name: Фиксация — IP endpoint AWG1 (из DNS-резолва)
+  ansible.builtin.set_fact:
+    awg1_endpoint_ip: "{{ awg_client_endpoint_resolve.stdout.split()[0] }}"
+  when: awg1_endpoint_ip | default('') | length == 0
+
+- name: Assert — IP endpoint AWG1 определён
+  ansible.builtin.assert:
+    that: awg1_endpoint_ip | length > 0
+    fail_msg: >-
+      Endpoint {{ awg_client_endpoint_host }} не разрешён в IP — защита от
+      петли (RT-06) нереализуема. Проверьте DNS на сервере.
+
+- name: Создать каталог конфигов /etc/amnezia/amneziawg
+  ansible.builtin.file:
+    path: "{{ awg_client_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: "Развернуть конфиг awg1 (CL-01: расшифровка vault, права 600)"
+  ansible.builtin.copy:
+    src: "{{ awg_client_conf_src }}"
+    dest: "{{ awg_client_conf_dest }}"
+    owner: root
+    group: root
+    mode: "{{ awg_client_conf_mode }}"
+  notify: Перезапустить awg-quick@awg1
+
+- name: Создать каталог drop-in для awg-quick@awg0
+  ansible.builtin.file:
+    path: "{{ awg_client_dropin_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: "Развернуть drop-in порядка awg-quick@awg0 (CL-04: After/Wants, не Requires)"
+  ansible.builtin.template:
+    src: awg-client-order.conf.j2
+    dest: "{{ awg_client_dropin_dir }}/{{ awg_client_dropin_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Systemd daemon-reload
+
+- name: Systemd daemon-reload
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Включить и запустить awg-quick@awg1 (CL-03)
+  ansible.builtin.systemd:
+    name: "{{ awg_client_service }}"
+    enabled: true
+    state: started

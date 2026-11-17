@@ -1,0 +1,41 @@
+---
+# Подготовка контейнера: mock-юниты awg-quick (реального AWG-модуля в ядре
+# контейнера нет; проверяем ОРКЕСТРАЦИЮ — порядок юнитов, конфиг, права).
+# Пакеты amneziawg в Debian 13 отсутствуют, поэтому юниты имитируются
+# oneshot-сервисами с теми же именами.
+- name: Подготовка
+  hosts: all
+  tasks:
+    - name: Каталог systemd-юнитов
+      ansible.builtin.file:
+        path: /etc/systemd/system
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Развернуть mock-юнит awg-quick@.service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/awg-quick@.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Mock awg-quick для %i (только тесты)
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/bin/true
+
+    - name: Копия фикстурного конфига для сверки содержимого в тестах
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/awg1.conf"
+        dest: /root/awg1-fixture.conf
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Systemd daemon-reload
+      ansible.builtin.systemd:
+        daemon_reload: true

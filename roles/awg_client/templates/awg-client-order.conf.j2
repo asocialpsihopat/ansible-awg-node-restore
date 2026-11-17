@@ -1,0 +1,6 @@
+---
+# Порядок запуска: awg0 ждёт awg1 (CL-04). Wants=, а не Requires=:
+# падение awg1 не должно тянуть за собой остановку awg0 (HC-A5 ТЗ).
+[Unit]
+After=awg-quick@awg1.service
+Wants=awg-quick@awg1.service

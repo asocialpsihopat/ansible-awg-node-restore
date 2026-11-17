@@ -1,0 +1,9 @@
+---
+- name: Перезапустить awg-quick@awg1
+  ansible.builtin.systemd:
+    name: "{{ awg_client_service }}"
+    state: restarted
+
+- name: Systemd daemon-reload
+  ansible.builtin.systemd:
+    daemon_reload: true
