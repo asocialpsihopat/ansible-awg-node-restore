@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# common.sh — общая библиотека скриптов health-check.
+#
+# Контракт вывода (NF-03/NF-07):
+#   STATUS=ok|fail component=<warp|awg1> detail=... key=value...
+# Каждая строка пишется одновременно в stdout, journald (systemd-cat),
+# syslog (logger) и файл (LOG_FILE, ротация через logrotate).
+# Опционально — Prometheus textfile (PROM_ENABLED=1).
+
+load_config() {
+    # shellcheck source=/etc/default/awg-health
+    [ -r "${HC_ENV:-/etc/default/awg-health}" ] && . "${HC_ENV:-/etc/default/awg-health}"
+}
+
+hc_log() {
+    # hc_log <STATUS> <component> [detail=...] [key=value...]
+    local msg="STATUS=$1 component=$2"
+    shift 2
+    msg="$msg $*"
+    echo "$msg"
+    if command -v systemd-cat >/dev/null 2>&1; then
+        systemd-cat -t awg-health -p "${HC_PRI:-info}" <<< "$msg" || true
+    fi
+    if command -v logger >/dev/null 2>&1; then
+        logger -t awg-health "$msg" || true
+    fi
+    if [ -n "${LOG_FILE:-}" ] && touch "$LOG_FILE" 2>/dev/null; then
+        echo "$(date '+%Y-%m-%dT%H:%M:%S%z') $msg" >> "$LOG_FILE"
+    fi
+    # Обоснование || true: сбой канала телеметрии не должен ломать
+    # основное действие (switch маршрутизации, рестарт сервиса).
+}
+
+hc_counter_read() {
+    # hc_counter_read <имя> — текущее значение счётчика или 0.
+    if [ -r "$STATE_DIR/$1" ]; then
+        cat "$STATE_DIR/$1" 2>/dev/null || echo 0
+    else
+        echo 0
+    fi
+}
+
+hc_counter_write() {
+    # hc_counter_write <имя> <значение>
+    printf '%s\n' "$2" > "$STATE_DIR/$1"
+}
+
+hc_prom_write() {
+    # hc_prom_write <component> <0|1> — атомарная запись textfile.
+    if [ "${PROM_ENABLED:-0}" != "1" ]; then
+        return 0
+    fi
+    local tmp="$PROM_PATH.tmp"
+    {
+        echo "# HELP awg_component_alive Живость компонента health-check"
+        echo "# TYPE awg_component_alive gauge"
+        echo "awg_component_alive{component=\"$1\"} $2"
+    } > "$tmp" && mv "$tmp" "$PROM_PATH"
+}

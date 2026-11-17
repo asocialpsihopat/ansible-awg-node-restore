@@ -1,0 +1,19 @@
+---
+- name: Converge
+  hosts: all
+  # Molecule не подхватывает group_vars проекта автоматически (свой tmp-инвентарь),
+  # поэтому общие переменные подключаются явно.
+  vars_files:
+    - ../../group_vars/all/main.yml
+  pre_tasks:
+    # Тестовые переопределения через set_fact: по приоритету переменных
+    # set_fact выше play vars_files, иначе групповое значение перебило бы
+    # molecule host_vars (на это указал первый прогон).
+    - name: Тестовые переопределения (shim'ы и Prometheus textfile)
+      ansible.builtin.set_fact:
+        healthcheck_ping_bin: /usr/local/testbin/ping
+        healthcheck_systemctl_bin: /usr/local/testbin/systemctl
+        awg_health_prom_enabled: true
+  roles:
+    - role: routing
+    - role: healthcheck

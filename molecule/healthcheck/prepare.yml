@@ -1,0 +1,71 @@
+---
+# Подготовка контейнера healthcheck:
+# 1) dummy-интерфейсы awg1/warp (имитация туннелей);
+# 2) shim'ы ping и systemctl, управляемые тестами (TST-03: «подмена ping»).
+- name: Подготовка
+  hosts: all
+  tasks:
+    - name: Обновить кэш apt
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 600
+
+    - name: Установить iproute2 (dummy-интерфейсы)
+      ansible.builtin.package:
+        name: iproute2
+        state: present
+
+    - name: Создать dummy-интерфейсы awg1 и warp (имитация туннелей)
+      ansible.builtin.command:
+        cmd: ip link add {{ item }} type dummy
+        creates: /sys/class/net/{{ item }}
+      loop:
+        - awg1
+        - warp
+
+    - name: Поднять dummy-интерфейсы
+      ansible.builtin.command:
+        cmd: ip link set {{ item }} up
+      loop:
+        - awg1
+        - warp
+      # Обоснование: установка up идемпотентна, changed=True от ansible лжив.
+      changed_when: false
+
+    - name: Каталог тестовых shim'ов
+      ansible.builtin.file:
+        path: /usr/local/testbin
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Развернуть shim ping (управляется файлом /tmp/fake-ping-mode)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/ping
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Тестовый shim: exit 0 (жив) или exit 1 (упал) по режиму.
+          [ "$(cat /tmp/fake-ping-mode 2>/dev/null || echo ok)" = ok ] && exit 0
+          exit 1
+
+    - name: Развернуть shim systemctl (журнал вызовов в /tmp/fake-systemctl.calls)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/systemctl
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Тестовый shim: логирует вызовы; "show" отдаёт handshake по режиму
+          # /tmp/fake-wg-mode (fresh|stale) — имитация живого/мертвого туннеля.
+          echo "$@" >> /tmp/fake-systemctl.calls
+          case "$1" in
+            restart|start|stop) exit 0 ;;
+            show)
+              if [ "$(cat /tmp/fake-wg-mode 2>/dev/null || echo fresh)" = fresh ]; then
+                echo "latest-handshake: $(date +%s)"
+              else
+                echo "latest-handshake: 1000000000"
+              fi ;;
+            *) exit 0 ;;
+          esac

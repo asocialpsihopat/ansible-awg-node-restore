@@ -1,0 +1,16 @@
+---
+# Общие handler'ы health-check: перезагрузка юнитов и перезапуск таймеров.
+- name: Systemd daemon-reload
+  ansible.builtin.systemd:
+    daemon_reload: true
+  listen: Перезапустить таймеры health-check
+
+- name: Перезапустить таймеры health-check
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: restarted
+    enabled: true
+  loop:
+    - awg-watchdog-warp.timer
+    - awg-watchdog-awg1.timer
+  listen: Перезапустить таймеры health-check

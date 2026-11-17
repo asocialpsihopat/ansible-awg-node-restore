@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# check-awg1.sh — watchdog туннеля awg1 (ТЗ 3.5.2, HC-A1..HC-A5).
+#
+# Контракт: exit 0 — туннель жив; exit 1 — проблема (выполняются действия).
+# Критерий живости (HC-A2, утверждённый ответ №4): ping -c 1 -W <t> -I awg1
+# <внутренний IP AWG1>; если ping не проходит, но свежий handshake (младше
+# HANDSHAKE_STALE_SEC) — считаем живым («или»-критерий ТЗ).
+#
+# При сбое (HC-A3): systemctl restart <AWG1_SERVICE> с экспоненциальной
+# задержкой (HC-A4): 1, 2, 4, 8, ... до AWG1_BACKOFF_MAX_SEC. Попытки
+# НЕ прекращаются (перезагрузка удалённого сервера — нормальный случай).
+# HC-A5: падение awg1 не влияет на awg0 (порядок задан ролью awg_client,
+# Wants= без Requires=).
+
+set -u
+HC_ENV="${HC_ENV:-/etc/default/awg-health}"
+# shellcheck source=/etc/default/awg-health
+[ -r "$HC_ENV" ] && . "$HC_ENV"
+
+LOG_FILE="${LOG_FILE:-/var/log/awg-watchdog-awg1.log}"
+HC_PRI=info
+. "{{ healthcheck_lib_dir }}/common.sh"
+
+load_config
+[ "$(id -u)" -eq 0 ] || { hc_log fail awg1 detail="требуется root"; exit 1; }
+
+run_ping() {
+    "$PING_BIN" -c 1 -W "${AWG1_PING_TIMEOUT:-3}" -I "$AWG1_IFACE" "$AWG1_TARGET" >/dev/null 2>&1
+}
+
+handshake_fresh() {
+    # latest-handshakes: "<публичный ключ> <unix-ts>"; свежесть = теперь - ts
+    # меньше порога. Отсутствие вывода (интерфейс не существует) = не свежий.
+    local out ts now
+    out=$("$SCTL_BIN" show "$AWG1_IFACE" 2>/dev/null | awk '/latest-handshake/ {print $2}')
+    # wg show печатает русскую локализацию? Нет: wg всегда англ.
+    # AWG (amneziawg) использует тот же формат вывода.
+    [ -n "$out" ] || return 1
+    now=$(date +%s)
+    ts=$(date -d "@$out" +%s 2>/dev/null) || return 1
+    [ $(( now - ts )) -lt "${AWG1_HANDSHAKE_STALE_SEC:-60}" ]
+}
+
+backoff_delay_sec() {
+    # HC-A4: 1, 2, 4, ... (AWG1_BACKOFF_START_SEC * 2^(n-1)), потолок MAX.
+    local n="$1"
+    local delay=$(( AWG1_BACKOFF_START_SEC * (2 ** (n - 1)) ))
+    if [ "$delay" -gt "${AWG1_BACKOFF_MAX_SEC:-300}" ]; then
+        delay="${AWG1_BACKOFF_MAX_SEC:-300}"
+    fi
+    echo "$delay"
+}
+
+on_fail() {
+    local fails last_ts now delay
+    fails=$(( $(hc_counter_read awg1-fails) + 1 ))
+    hc_counter_write awg1-fails "$fails"
+    now=$(date +%s)
+
+    if [ -r "$STATE_DIR/awg1-last-restart-ts" ]; then
+        last_ts=$(cat "$STATE_DIR/awg1-last-restart-ts")
+    else
+        last_ts=0
+    fi
+
+    delay=$(backoff_delay_sec "$fails")
+
+    if [ $(( now - last_ts )) -lt "$delay" ]; then
+        # Backoff: рано рестартовать; попытки продолжаются (HC-A4).
+        hc_log fail awg1 detail=awg1-down fails="$fails" \
+            backoff="$delay" action=waiting
+        hc_prom_write awg1 0
+        exit 1
+    fi
+
+    hc_prom_write awg1 0
+    if "$SCTL_BIN" restart "$AWG1_SERVICE" >/dev/null 2>&1; then
+        printf '%s\n' "$now" > "$STATE_DIR/awg1-last-restart-ts"
+        hc_log fail awg1 detail=awg1-down fails="$fails" backoff="$delay" action=restarted
+    else
+        # Рестарт не удался (например, сервис не существует) — логируем,
+        # следующие попытки продолжатся по backoff.
+        hc_log fail awg1 detail=awg1-down fails="$fails" action=restart-failed
+    fi
+    exit 1
+}
+
+on_ok() {
+    hc_counter_write awg1-fails 0
+    hc_prom_write awg1 1
+    hc_log ok awg1 detail=awg1-alive
+    exit 0
+}
+
+# «Или»-критерий HC-A2: ping ИЛИ свежий handshake.
+if run_ping || handshake_fresh; then
+    on_ok
+else
+    on_fail
+fi

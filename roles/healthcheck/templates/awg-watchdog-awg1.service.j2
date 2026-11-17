@@ -1,0 +1,12 @@
+[Unit]
+Description=Watchdog awg1: ping/handshake + рестарт с экспоненциальным backoff
+After=network-online.target awg-quick@awg1.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ healthcheck_bin_dir }}/check-awg1.sh
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

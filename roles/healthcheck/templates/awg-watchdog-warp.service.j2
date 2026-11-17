@@ -1,0 +1,15 @@
+[Unit]
+Description=Watchdog WARP: ping + рестарт + немедленный fallback РФ-трафика
+# Порядок: проверка имеет смысл только когда интерфейсы и правила на месте.
+After=network-online.target awg-routing.service awg-quick@awg1.service wg-quick@warp.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Машинно-читаемый вывод пишется в journald (NF-03); лог-файл — внутри скрипта.
+ExecStart={{ healthcheck_bin_dir }}/check-warp.sh
+# Таймаут: ping -W 3 + рестарт + переключение маршрутов; щедрый потолок.
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

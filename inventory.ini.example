@@ -2,8 +2,11 @@
 # и укажите реальный адрес сервера. НЕ коммитить реальный хост в этот файл:
 # репозиторий публичный.
 
+# healthcheck: awg1_internal_ip задаётся в inventory (host_vars/[хост].yml
+# или [entry:vars] awg1_internal_ip=<IP>). Пример ниже.
 [entry]
 # entry-server ansible_host=<РЕАЛЬНЫЙ_IP> ansible_user=root
 
 [entry:vars]
+# awg1_internal_ip=10.8.1.1
 # ansible_python_interpreter=/usr/bin/python3

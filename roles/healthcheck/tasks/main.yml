@@ -1,2 +1,115 @@
 ---
-# Реализация — на этапе роли healthcheck (см. план).
+# Роль healthcheck — watchdog'и WARP и awg1 (ТЗ 3.5).
+
+- name: Assert — задан внутренний IP AWG1 для health-check
+  ansible.builtin.assert:
+    that:
+      - awg1_internal_ip | length > 0
+    fail_msg: >-
+      Не задан awg1_internal_ip (внутренний адрес удалённого AWG1-сервера в
+      group_vars) — критерий HC-A2 (ping -I awg1) нереализуем.
+
+- name: Assert — интервалы watchdog'ов в пределах ТЗ
+  ansible.builtin.assert:
+    that:
+      - warp_watchdog_interval_sec | int >= 120
+      - warp_watchdog_interval_sec | int <= 300
+      - awg1_watchdog_interval_sec | int >= 60
+      - awg1_watchdog_interval_sec | int <= 120
+    fail_msg: >-
+      Интервалы таймеров вне требований ТЗ: WARP 2–5 минут (HC-W1),
+      awg1 1–2 минуты (HC-A1).
+
+- name: Установить зависимости (ping, logrotate, wg для handshake)
+  ansible.builtin.package:
+    name:
+      - iputils-ping
+      - logrotate
+      - wireguard-tools
+    state: present
+
+- name: Создать каталоги для библиотеки и состояния health-check
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ healthcheck_lib_dir }}"
+    - "{{ healthcheck_state_dir }}"
+
+- name: Развернуть общую библиотеку скриптов health-check
+  ansible.builtin.template:
+    src: common.sh.j2
+    dest: "{{ healthcheck_lib_dir }}/common.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Перезапустить таймеры health-check
+
+- name: Развернуть конфигурацию /etc/default/awg-health
+  ansible.builtin.template:
+    src: awg-health.env.j2
+    dest: "{{ healthcheck_config_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Перезапустить таймеры health-check
+
+- name: Развернуть check-warp.sh
+  ansible.builtin.template:
+    src: check-warp.sh.j2
+    dest: "{{ healthcheck_bin_dir }}/check-warp.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Перезапустить таймеры health-check
+
+- name: Развернуть check-awg1.sh
+  ansible.builtin.template:
+    src: check-awg1.sh.j2
+    dest: "{{ healthcheck_bin_dir }}/check-awg1.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Перезапустить таймеры health-check
+
+- name: Развернуть systemd-юниты watchdog'ей
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: awg-watchdog-warp.service.j2
+      dest: awg-watchdog-warp.service
+    - src: awg-watchdog-warp.timer.j2
+      dest: awg-watchdog-warp.timer
+    - src: awg-watchdog-awg1.service.j2
+      dest: awg-watchdog-awg1.service
+    - src: awg-watchdog-awg1.timer.j2
+      dest: awg-watchdog-awg1.timer
+  notify: Перезапустить таймеры health-check
+
+- name: Развернуть logrotate для логов watchdog'ей
+  ansible.builtin.template:
+    src: awg-watchdog.logrotate.j2
+    dest: /etc/logrotate.d/awg-watchdog
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Systemd daemon-reload
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Включить и запустить таймеры health-check
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - awg-watchdog-warp.timer
+    - awg-watchdog-awg1.timer

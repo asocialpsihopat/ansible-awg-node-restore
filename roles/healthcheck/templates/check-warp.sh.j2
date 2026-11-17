@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# check-warp.sh — watchdog WARP (ТЗ 3.5.1, HC-W1..HC-W6).
+#
+# Контракт: exit 0 — WARP жив; exit 1 — проблема (выполняются действия).
+# Критерий живости (HC-W2): ping -c 1 -W <timeout> -I warp 1.1.1.1.
+#
+# При сбое (HC-W3): НЕМЕДЛЕННЫЙ fallback РФ-трафика на awg1 (вызов
+# awg-routing.sh fallback выполняется ПЕРЕД рестартом — трафик не ждёт
+# рестарта), затем systemctl restart <WARP_SERVICE>.
+# При восстановлении (HC-W4): немедленный возврат РФ-трафика на WARP.
+# HC-W5: после <WARP_MAX_CONSECUTIVE_RESTARTS> подряд рестарты
+# приостанавливаются на WARP_RESTART_COOLDOWN_SEC, fallback сохраняется,
+# проверки продолжаются.
+
+set -u
+HC_ENV="${HC_ENV:-/etc/default/awg-health}"
+# shellcheck source=/etc/default/awg-health
+[ -r "$HC_ENV" ] && . "$HC_ENV"
+
+LOG_FILE="${LOG_FILE:-/var/log/awg-watchdog-warp.log}"
+HC_PRI=info
+. "{{ healthcheck_lib_dir }}/common.sh"
+
+load_config
+[ "$(id -u)" -eq 0 ] || { hc_log fail warp detail="требуется root"; exit 1; }
+
+run_ping() {
+    "$PING_BIN" -c 1 -W "${WARP_PING_TIMEOUT:-3}" -I "$WARP_IFACE" "$WARP_TARGET" >/dev/null 2>&1
+}
+
+try_restart() {
+    "$SCTL_BIN" restart "$WARP_SERVICE" >/dev/null 2>&1
+}
+
+on_fail() {
+    # Счётчик подряд неудач; timestamp последней попытки рестарта.
+    local fails ts now cooldown_until
+    fails=$(( $(hc_counter_read warp-fails) + 1 ))
+    hc_counter_write warp-fails "$fails"
+    now=$(date +%s)
+
+    # HC-W3: немедленный fallback РФ-трафика — до рестарта сервиса.
+    "$ROUTING_SCRIPT" fallback >/dev/null 2>&1
+    hc_prom_write warp 0
+
+    # HC-W5: пауза рестартов после N подряд.
+    if [ -r "$STATE_DIR/warp-cooldown-ts" ]; then
+        ts=$(cat "$STATE_DIR/warp-cooldown-ts")
+    else
+        ts=0
+    fi
+    cooldown_until=$(( ts + WARP_RESTART_COOLDOWN_SEC ))
+
+    if [ "$now" -lt "$cooldown_until" ] && [ "$fails" -gt "${WARP_MAX_CONSECUTIVE_RESTARTS:-3}" ]; then
+        hc_log fail warp detail=cooldown--active fails="$fails" \
+            action=skip-restart fallback=active
+        exit 1
+    fi
+
+    if [ "$fails" -gt "${WARP_MAX_CONSECUTIVE_RESTARTS:-3}" ] && [ "$now" -ge "$cooldown_until" ]; then
+        # Кулдаун истёк: начинаем новый цикл рестартов.
+        fails=1
+        hc_counter_write warp-fails 1
+        hc_log ok warp detail=cooldown-expired action=new-restart-cycle
+    fi
+
+    if [ "$fails" -eq "${WARP_MAX_CONSECUTIVE_RESTARTS:-3}" ]; then
+        # Последний рестарт перед паузой: фиксируем момент начала кулдауна.
+        printf '%s\n' "$now" > "$STATE_DIR/warp-cooldown-ts"
+    fi
+
+    if try_restart; then
+        printf '%s\n' "$now" > "$STATE_DIR/warp-last-restart-ts"
+        hc_log fail warp detail=warp-down fails="$fails" action=restarted fallback=active
+    else
+        hc_log fail warp detail=warp-down fails="$fails" action=restart-failed fallback=active
+    fi
+    exit 1
+}
+
+on_ok() {
+    hc_counter_write warp-fails 0
+    rm -f "$STATE_DIR/warp-cooldown-ts"
+    # HC-W4: немедленный возврат РФ-трафика на WARP (скрипт идемпотентен).
+    "$ROUTING_SCRIPT" warp >/dev/null 2>&1
+    hc_prom_write warp 1
+    hc_log ok warp detail=warp-alive
+    exit 0
+}
+
+if run_ping; then
+    on_ok
+else
+    on_fail
+fi

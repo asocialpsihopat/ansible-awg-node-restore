@@ -1,0 +1,13 @@
+[Unit]
+Description=Периодический запуск watchdog'а WARP (каждые {{ (warp_watchdog_interval_sec / 60) | round(1) }} мин)
+
+[Timer]
+OnBootSec={{ (warp_watchdog_interval_sec / 2) | int }}s
+OnUnitActiveSec={{ warp_watchdog_interval_sec }}s
+# HC-W1: рандомизация разбивает всплески проверок.
+RandomizedDelaySec={{ warp_watchdog_random_delay_sec }}s
+AccuracySec=15s
+Unit=awg-watchdog-warp.service
+
+[Install]
+WantedBy=timers.target

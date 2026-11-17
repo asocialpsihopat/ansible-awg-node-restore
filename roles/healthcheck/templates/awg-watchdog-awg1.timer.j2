@@ -1,0 +1,12 @@
+[Unit]
+Description=Периодический запуск watchdog'а awg1 (каждые {{ (awg1_watchdog_interval_sec / 60) | round(1) }} мин)
+
+[Timer]
+OnBootSec={{ (awg1_watchdog_interval_sec / 2) | int }}s
+OnUnitActiveSec={{ awg1_watchdog_interval_sec }}s
+RandomizedDelaySec={{ awg1_watchdog_random_delay_sec }}s
+AccuracySec=15s
+Unit=awg-watchdog-awg1.service
+
+[Install]
+WantedBy=timers.target

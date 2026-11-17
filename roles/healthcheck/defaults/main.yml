@@ -1,2 +1,27 @@
 ---
-# Переменные роли healthcheck (см. plan и ТЗ).
+# Роль healthcheck — watchdog'и WARP и awg1 (ТЗ 3.5, HC-W1..HC-A5).
+# Общие принципы: systemd timers + oneshot-скрипты; машиночитаемый статус
+# (exit 0/1 + STATUS=... в stdout, journald и файл с logrotate); готовность
+# к Prometheus textfile collector без переписывания логики (NF-07).
+
+# Пути размещения.
+healthcheck_bin_dir: /usr/local/bin
+healthcheck_lib_dir: /usr/local/lib/awg-health
+healthcheck_config_path: /etc/default/awg-health
+healthcheck_state_dir: "{{ awg_health_dir }}"
+
+# Скрипт переключения маршрутов (роль routing; вызывается немедленно
+# при смене живости WARP — RT-02/RT-04).
+healthcheck_routing_script: "{{ routing_script_path | default('/usr/local/bin/awg-routing.sh') }}"
+
+# Сервисы. ПРИМЕЧАНИЕ: ТЗ HC-W3 упоминает awg-quick@warp, а acceptance-критерий
+# №1 — wg-quick@warp (нативный WireGuard, WR-01). По acceptance берём wg-quick;
+# переменные общие (group_vars), так как используются и env-конфигом скриптов.
+# warp_watchdog_service и awg1_watchdog_service — в group_vars/all/main.yml.
+
+# Внутренний IP AWG1 — awg1_internal_ip в group_vars (общая для ролей).
+
+# Флаги для тестовых окружений (Molecule подменяет ping и systemctl).
+# В production остаются системными бинарями.
+healthcheck_ping_bin: /bin/ping
+healthcheck_systemctl_bin: /usr/bin/systemctl

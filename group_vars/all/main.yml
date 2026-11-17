@@ -69,8 +69,16 @@ awg_health_logrotate_days: 14
 routing_table_warp: 100
 routing_table_awg1: 101
 
-# --- awgram (раздел 3.6 ТЗ) ---
-awgram_data_dir: /var/lib/awgram
+# --- Watchdog'и (раздел 3.5 ТЗ; общие для роли healthcheck и её env-конфига) ---
+# NB: ТЗ HC-W3 упоминает awg-quick@warp, но acceptance-критерий №1 — wg-quick@warp
+# (нативный WireGuard, WR-01). По acceptance берём wg-quick; значение переопределяемо.
+warp_watchdog_service: wg-quick@warp
+awg1_watchdog_service: awg-quick@awg1
+# NB: awg1_internal_ip (внутренний IP удалённого AWG1) — деплой-специфичная
+# переменная, задаётся в inventory (host_vars/[хост].yml или [entry:vars]).
+# Роль healthcheck fail'ится, если она не задана (assert).
+
+# --- awgram (раздел 3.6 ТЗ) ---awgram_data_dir: /var/lib/awgram
 awgram_env_file: /etc/awgram.env
 awgram_env_mode: "0640"
 awgram_arch: amd64
