@@ -1,0 +1,6 @@
+---
+# Пересчёт правил маршрутизации после изменения скрипта/окружения/юнита.
+- name: Пересчитать правила маршрутизации
+  ansible.builtin.systemd:
+    name: "{{ routing_service_name }}"
+    state: restarted

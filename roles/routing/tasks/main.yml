@@ -1,2 +1,67 @@
 ---
-# Реализация — на этапе роли routing (см. план).
+# Роль routing — каскадная маршрутизация (ТЗ 3.4, RT-01..RT-06).
+# Деплой идемпотентного скрипта awg-routing.sh, его окружения и systemd-юнита.
+
+- name: Assert — таблицы маршрутизации не конфликтуют с системными
+  ansible.builtin.assert:
+    that:
+      - routing_table_awg1 not in [0, 253, 254, 255]
+      - routing_table_rf not in [0, 253, 254, 255]
+      - routing_table_awg1 != routing_table_rf
+      - routing_awg1_endpoint_ip | length > 0
+    fail_msg: >-
+      Не задан routing_awg1_endpoint_ip: без него невозможна защита от петли (RT-06).
+      Значение извлекается ролью awg_client из Endpoint конфига awg1.
+
+- name: Assert — приоритеты ip rule уникальны и вне диапазона системных
+  ansible.builtin.assert:
+    that:
+      - >-
+        [routing_rule_pref_rf, routing_rule_pref_default, routing_rule_pref_endpoint]
+        | unique | length == 3
+      - routing_rule_pref_default > routing_rule_pref_rf > routing_rule_pref_endpoint
+    fail_msg: >-
+      Приоритеты ip rule должны быть уникальны и упорядочены
+      (endpoint < rf < default) — иначе каскад маршрутизации нарушается.
+
+- name: Установить iproute2 (ip rule / ip route)
+  ansible.builtin.package:
+    name: iproute2
+    state: present
+
+- name: Развернуть окружение скрипта /etc/default/awg-routing
+  ansible.builtin.template:
+    src: awg-routing.env.j2
+    dest: "{{ routing_env_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Пересчитать правила маршрутизации
+
+- name: Развернуть скрипт awg-routing.sh
+  ansible.builtin.template:
+    src: awg-routing.sh.j2
+    dest: "{{ routing_script_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Пересчитать правила маршрутизации
+
+- name: Развернуть systemd-юнит awg-routing.service (восстановление после reboot)
+  ansible.builtin.template:
+    src: awg-routing.service.j2
+    dest: /etc/systemd/system/{{ routing_service_name }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Пересчитать правила маршрутизации
+
+- name: Systemd daemon-reload после обновления юнита
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Активировать awg-routing.service (oneshot, восстановление правил при загрузке)
+  ansible.builtin.systemd:
+    name: "{{ routing_service_name }}"
+    enabled: true
+    state: started

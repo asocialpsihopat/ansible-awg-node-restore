@@ -1,0 +1,17 @@
+[Unit]
+Description=Каскадная маршрутизация awg: РФ -> WARP, остальное -> awg1
+Documentation=file:///usr/local/bin/awg-routing.sh
+# Порядок: правила можно пересчитать только когда есть интерфейс awg1 (CL-02..CL-04).
+After=network-online.target awg-quick@awg1.service
+Wants=network-online.target awg-quick@awg1.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# setup создаёт базу (default в таблице awg1, защита от петли), warp —
+# стартовый режим РФ->WARP (RT-01); fallback подключает healthcheck при сбоях.
+ExecStart=/usr/local/bin/awg-routing.sh setup
+ExecStart=/usr/local/bin/awg-routing.sh warp
+
+[Install]
+WantedBy=multi-user.target

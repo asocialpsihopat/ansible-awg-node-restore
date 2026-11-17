@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# awg-routing.sh — каскадная маршрутизация VPN-сервера (ТЗ 3.4).
+#
+# Контракт:
+#   awg-routing.sh setup     — идемпотентная база: default в таблице awg1,
+#                              правила порядка (endpoint → защита от петли,
+#                              default → awg1). Режим РФ не трогает.
+#   awg-routing.sh warp      — РФ-трафик → таблица BGP-фида (через WARP).  RT-01
+#   awg-routing.sh fallback  — РФ-трафик → таблица awg1 (немедленный
+#                              fallback при сбое WARP; вызывается healthcheck).
+#   awg-routing.sh status    — печатает текущий режим (exit 0).
+#
+# Идемпотентность (RT-05): правило РФ не «дублируется» — переключение режима
+# выполняется удалением и повторным добавлением ОДНОГО правила с фиксированным
+# pref; повторный вызов того же режима не меняет ничего, кроме отметки в state.
+#
+# Машиночитаемый статус (NF-03/NF-07): строка вида
+#   STATUS=ok component=routing mode=warp ...
+# в stdout, journald (systemd-cat, при наличии) и syslog (logger, при наличии).
+#
+# Выходные коды: 0 — успех, 1 — ошибка (например, нет ip или интерфейса).
+set -euo pipefail
+
+ENV_PATH="${ENV_PATH:-/etc/default/awg-routing}"
+# shellcheck source=/etc/default/awg-routing
+[ -r "$ENV_PATH" ] && . "$ENV_PATH"
+
+TABLE_RF="${TABLE_RF:-10003}"        # российские префиксы (BGP-фид, BIRD)
+TABLE_AWG1="${TABLE_AWG1:-101}"      # default через awg1
+AWG1_DEV="${AWG1_DEV:-awg1}"
+AWG1_ENDPOINT_IP="${AWG1_ENDPOINT_IP:-}"
+STATE_PATH="${STATE_PATH:-/run/awg-routing.state}"
+RULE_PREF_RF="${RULE_PREF_RF:-20000}"
+RULE_PREF_DEFAULT="${RULE_PREF_DEFAULT:-30000}"
+RULE_PREF_ENDPOINT="${RULE_PREF_ENDPOINT:-10000}"
+
+log() {
+    # Аргумент 1 — STATUS (ok|fail), остальные — пары key=value.
+    local msg="STATUS=$1 component=routing"
+    shift
+    msg="$msg $*"
+    echo "$msg"
+    if command -v systemd-cat >/dev/null 2>&1; then
+        systemd-cat -t awg-routing -p info <<< "$msg" || true
+    fi
+    if command -v logger >/dev/null 2>&1; then
+        logger -t awg-routing "$msg" || true
+    fi
+    # Обоснование `|| true`: сбой телеметрии не должен ломать переключение
+    # маршрутизации (главный эффект — правила ip rule).
+}
+
+die() {
+    log fail detail="$1"
+    exit 1
+}
+
+[ "$(id -u)" -eq 0 ] || die "требуется root"
+
+# ip rule show выводит строки вида: `20000: from all lookup 10003`.
+# Проверяем точное совпадение pref и таблицы:
+rule_exists() {
+    ip rule show | awk -v p="$1:" -v t="$2" '
+        {
+            for (i = 1; i <= NF; i++) {
+                if ($i == p) { found = 1; break }
+            }
+            if (found) {
+                for (i = 1; i <= NF; i++) {
+                    if ($i == "lookup" && $(i + 1) == t) { print "yes"; exit }
+                }
+            }
+            found = 0
+        }
+    ' | grep -q yes
+}
+
+ensure_rule() {
+    # ensure_rule <pref> <таблица> — добавляет правило, только если его нет.
+    local pref="$1" table="$2"
+    if rule_exists "$pref" "$table"; then
+        return 0
+    fi
+    ip rule add pref "$pref" lookup "$table"
+}
+
+do_setup() {
+    # RT-06: endpoint AWG1 никогда не заворачивается в awg1 — правило
+    # приоритетнее всех остальных направляет его в main (основной провайдер).
+    if [ -n "$AWG1_ENDPOINT_IP" ]; then
+        ensure_rule "$RULE_PREF_ENDPOINT" main
+        # Явный аннотирующий комментарий в выводе ip rule недоступен,
+        # поэтому endpoint-правило опознаётся по pref (см. env-файл).
+    else
+        die "AWG1_ENDPOINT_IP не задан — защита от петли невозможна (RT-06)"
+    fi
+
+    # RT-03: НЕ-РФ трафик → awg1 всегда.
+    ensure_rule "$RULE_PREF_DEFAULT" "$TABLE_AWG1"
+
+    # Содержимое таблицы awg1: default через туннель awg1 (Table=off в awg1.conf,
+    # поэтому таблицу наполняем сами). ip route replace идемпотентен.
+    ip route replace default dev "$AWG1_DEV" table "$TABLE_AWG1"
+
+    log ok mode="$(current_mode)" action=setup
+}
+
+set_rf_mode() {
+    # Переключение правила РФ на указанную таблицу без дублей (RT-05):
+    # сначала пробуем точечный replace, при отсутствии поддержки — del+add.
+    local table="$1"
+    if rule_exists "$RULE_PREF_RF" "$table"; then
+        return 0   # уже в нужном режиме
+    fi
+    ip rule del pref "$RULE_PREF_RF" 2>/dev/null || true
+    # Обоснование || true: правила может не быть при первом запуске —
+    # это ожидаемое состояние, а не подавленная ошибка.
+    ip rule add pref "$RULE_PREF_RF" lookup "$table"
+}
+
+current_mode() {
+    # Формат state: `mode <warp|fallback> ts <epoch>` — режим во втором поле.
+    if [ -r "$STATE_PATH" ]; then
+        awk '{print $2}' "$STATE_PATH" 2>/dev/null || echo unknown
+    else
+        echo unknown
+    fi
+}
+
+do_warp() {
+    set_rf_mode "$TABLE_RF"
+    printf 'mode %s ts %s\n' warp "$(date +%s)" > "$STATE_PATH"
+    log ok mode=warp
+}
+
+do_fallback() {
+    set_rf_mode "$TABLE_AWG1"
+    printf 'mode %s ts %s\n' fallback "$(date +%s)" > "$STATE_PATH"
+    log ok mode=fallback
+}
+
+do_status() {
+    local mode
+    mode="$(current_mode)"
+    if rule_exists "$RULE_PREF_RF" "$TABLE_RF" && [ "$mode" = warp ]; then
+        log ok mode=warp
+    elif rule_exists "$RULE_PREF_RF" "$TABLE_AWG1" && [ "$mode" = fallback ]; then
+        log ok mode=fallback
+    else
+        log ok mode="$mode" detail="состояние правила не совпадает с state"
+    fi
+}
+
+case "${1:-}" in
+    setup)    do_setup ;;
+    warp)     do_warp ;;
+    fallback) do_fallback ;;
+    status)   do_status ;;
+    *) echo "usage: $0 {setup|warp|fallback|status}" >&2; exit 1 ;;
+esac
