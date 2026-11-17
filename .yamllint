@@ -1,0 +1,35 @@
+---
+# Строгий профиль yamllint для ansible-проекта.
+# Параметры braces/comments-indentation/octet-values соответствуют требованиям
+# ansible-lint (правило yaml) — иначе ansible-lint ругается на несовместимую конфигурацию.
+extends: default
+
+# Не сканировать стороннее окружение и сгенерированные файлы.
+ignore: |
+  .venv/
+  .git/
+  .secrets.baseline
+  molecule/*/tmp/
+
+rules:
+  # Ограничение мягкое и самодокументируемое: длинные строки допустимы в shell-блоках.
+  line-length:
+    max: 160
+    level: warning
+  indentation:
+    indent-sequences: consistent
+  truthy:
+    # on/yes как булевы в ansible-контексте отдельно контролирует ansible-lint.
+    check-keys: false
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: false
+  braces:
+    max-spaces-inside: 1
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true
+  document-start:
+    present: true
+  new-line-at-end-of-file: {level: error}
+  trailing-spaces: {level: error}

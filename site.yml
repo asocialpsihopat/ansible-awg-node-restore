@@ -1,0 +1,12 @@
+---
+# Точка входа. Порядок ролей зафиксирован ТЗ (раздел 9) — не менять без причины.
+- name: Развёртывание и миграция VPN-сервера
+  hosts: entry
+  become: true
+  roles:
+    - role: amneziawg
+    - role: awg_client
+    - role: warp
+    - role: routing
+    - role: healthcheck
+    - role: awgram

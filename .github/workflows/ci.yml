@@ -1,0 +1,67 @@
+---
+name: CI
+
+# Дремлющий до публикации: работает на GitHub/Forgejo после первого пуша,
+# локально ничего не делает. Forgejo Actions совместим с GitHub Actions
+# и читает .github/workflows/ — один файл обслуживает оба хостинга.
+# molecule-джоб управляется флагом: на собственном runner Forgejo он по
+# умолчанию выключен (нагрузка на VPS), на GitHub runner'ах включается.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # Выключить molecule в CI: true — только lint+secrets (для слабых runner'ов).
+  CI_SKIP_MOLECULE: "false"
+
+jobs:
+  lint:
+    name: lint (yamllint + ansible-lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Установка зависимостей
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt ansible-lint yamllint
+      - name: yamllint
+        run: yamllint .
+      - name: ansible-lint
+        run: ansible-lint site.yml roles/
+
+  secrets:
+    name: secrets (gitleaks по всей истории)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  molecule:
+    name: molecule (Docker, Debian 13)
+    runs-on: ubuntu-latest
+    if: env.CI_SKIP_MOLECULE != 'true'
+    strategy:
+      matrix:
+        scenario: [routing, healthcheck, awgram]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Установка зависимостей
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt ansible-lint
+      - name: molecule test
+        run: molecule test -s ${{ matrix.scenario }}

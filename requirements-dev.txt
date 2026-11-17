@@ -1,0 +1,16 @@
+# Python-зависимости для разработки и тестирования проекта.
+# Установка: python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+#
+# Системные пакеты из официального репозитория Debian (НЕ дублировать через pip,
+# если уже стоят apt-пакеты: ansible-core, ansible-lint, yamllint, pre-commit, gitleaks).
+#
+# molecule и pytest-testinfra в Debian не упакованы — ставятся только из PyPI в .venv.
+
+molecule>=25.6.0
+molecule-plugins[docker]>=23.5.0
+pytest>=8.0
+pytest-testinfra>=10.0
+
+# pre-commit-хуки (framework стоит системно, зависимости хуков — здесь)
+pre-commit>=4.0
+detect-secrets>=1.5

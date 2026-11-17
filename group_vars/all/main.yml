@@ -1,0 +1,76 @@
+---
+# Общие переменные проекта. Магических значений нет — всё с комментариями.
+# Секретные значения — в vault.yml (ansible-vault), структура описана в vault.yml.example.
+
+# --- Сетевые идентификаторы ---
+# Имена интерфейсов соответствуют ТЗ: awg0 (сервер), awg1 (клиентский туннель), warp (WARP).
+awg_server_interface: awg0
+awg_client_interface: awg1
+warp_interface: warp
+
+# --- Установщик bivlked (AWG-02) ---
+# releases/latest/download — не привязываемся к конкретной версии (ТЗ, п. 1).
+bivlked_release_url: >-
+  https://github.com/bivlked/bivlked/releases/latest/download
+
+# --- Верификация обфускации (AWG-05, критический инвариант) ---
+# Эталонные параметры обфускации awg0. ЗАПОЛНЯЮТСЯ в vault.yml (или из бэкапа
+# до восстановления). Список ключей, которые проверяются побайтово.
+expected_obfuscation_keys:
+  - Jc
+  - Jmin
+  - Jmax
+  - S1
+  - S2
+  - S3
+  - S4
+  - H1
+  - H2
+  - H3
+  - H4
+# I1–I5 проверяются, только если присутствуют в конфиге (ТЗ: «если задавались вручную»).
+optional_obfuscation_keys:
+  - I1
+  - I2
+  - I3
+  - I4
+  - I5
+
+# --- Health-check (раздел 3.5 ТЗ) ---
+# Периоды таймеров; RandomizedDelaySec распределяет нагрузку.
+warp_watchdog_interval_sec: 180      # HC-W1: 2–5 минут
+warp_watchdog_random_delay_sec: 60
+awg1_watchdog_interval_sec: 90       # HC-A1: 1–2 минуты
+awg1_watchdog_random_delay_sec: 30
+
+# Критерий живости и лимиты рестартов (утверждённые ответы ТЗ, №3/№4).
+warp_alive_ping_timeout_sec: 3       # HC-W2: ping -W 3
+warp_max_consecutive_restarts: 3     # HC-W5
+warp_restart_cooldown_sec: 1800      # пауза 30 минут после 3 подряд
+awg1_handshake_stale_sec: 60         # №4: handshake старше 60 с — проблема
+awg1_restart_backoff_start_sec: 60   # HC-A4: 1, 2, 4, ...
+awg1_restart_backoff_max_sec: 300    # ... до 5 минут
+
+# --- Готовность к мониторингу (NF-07) ---
+# Каталог Prometheus textfile; запись статуса включается одной переменной.
+awg_health_dir: /var/lib/awg-health
+awg_health_prom_enabled: false
+awg_health_prom_file: status.prom
+
+# --- Логирование (NF-03) ---
+awg_health_log_dir: /var/log
+warp_watchdog_log: awg-watchdog-warp.log
+awg1_watchdog_log: awg-watchdog-awg1.log
+awg_health_logrotate_days: 14
+
+# --- Routing (раздел 3.4 ТЗ) ---
+# Номера таблиц маршрутизации: избегаем конфликтов с системными
+# (0 — local, 253 — default, 254 — main, 255 — unspec).
+routing_table_warp: 100
+routing_table_awg1: 101
+
+# --- awgram (раздел 3.6 ТЗ) ---
+awgram_data_dir: /var/lib/awgram
+awgram_env_file: /etc/awgram.env
+awgram_env_mode: "0640"
+awgram_arch: amd64

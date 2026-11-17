@@ -1,0 +1,69 @@
+# CONTRIBUTING
+
+Правила разработки проекта `deploy-vpn`. Источник требований — `TZ-ansible-vpn.md`;
+рабочая выжимка для агентов — `AGENTS.md`.
+
+## Протокол root cause (обязательный)
+
+При любой ошибке теста, плейбука или линтера:
+
+1. **Воспроизвести минимально** (самый маленький случай, повторяющий ошибку).
+2. **Прочитать реальные логи**: `ansible-playbook -vvv`, journald, `molecule` logs,
+   вывод контейнера. Не «угадывать по имени ошибки».
+3. **Сформулировать причину в терминах системы** (что именно и почему сломалось).
+4. **Исправить причину.**
+5. **Добавить регрессионный тест**, который падал бы до фикса.
+
+Запрещено «затыкать» ошибки: `ignore_errors: true`, `failed_when: false`,
+слепые ретраи, отключение линтеров. Исключение — только задокументированный
+комментарий прямо в задаче/конфиге с обоснованием (пример: локальный хук
+gitleaks в `.pre-commit-config.yaml` — обоснование в комментарии).
+
+## Карта секретов (обновлять при каждом новом чувствительном пути!)
+
+| Путь (в репо) | Что содержит | Где хранится реально | Защита |
+|---|---|---|---|
+| `group_vars/all/vault.yml` | Эталон обфускации awg0, токен бота, admin ID | вне репо, `~/secrets/ansible-vpn/` → симлинк | ansible-vault, `.gitignore` |
+| `files/awg-backup.tar.gz` | Бэкап awg0: клиентские ключи, параметры обфускации | `~/secrets/ansible-vpn/awg-backup.tar.gz` → симлинк | `.gitignore`, права `0600` |
+| `files/awg1.conf` | Приватный ключ awg1 | `~/secrets/ansible-vpn/awg1.conf` → симлинк | `.gitignore`, права `0600` |
+| `files/awgram.db` | База бота | `~/secrets/ansible-vpn/awgram.db` → симлинк | `.gitignore` |
+| `vault-pass*` | Пароль ansible-vault | вне репо, вне симлинков | `.gitignore` |
+| `inventory.local.ini` | Реальный адрес/пользователь VPS | локально | `.gitignore` |
+| `.venv/` | Окружение (не секрет, но мусор) | локально | `.gitignore` |
+
+**Правило:** при добавлении нового чувствительного пути — обновить `.gitignore`
+И эту таблицу **в том же коммите**, затем `pytest tests/test_secrets.py`.
+
+## Ворота качества (каждый коммит)
+
+```bash
+pre-commit run --all-files     # yamllint, ansible-lint, gitleaks, detect-secrets, pytest-секреты
+molecule test -s <роль>        # затронутые роли
+ansible-playbook site.yml --syntax-check
+```
+
+## История git и публикация
+
+- Репозиторий планируется в **публичный** GitHub. Секрет в истории = скомпрометированный
+  секрет; единственное честное лечение — **ротация ключа**, затем `git filter-repo`.
+- При утечке: 1) ротация скомпрометированного материала; 2) `git filter-repo` (переписать
+  историю); 3) force-push + уведомление клонов. Не «удалить файл новым коммитом».
+- На GitHub после публикации включить: Settings → Secret scanning + Push protection.
+- CI (`.github/workflows/ci.yml`) дремлет до публикации; Forgejo Actions читает тот же
+  файл. На собственном runner'е Forgejo molecule-джоб по умолчанию выключать
+  (`CI_SKIP_MOLECULE=true`), оставляя lint+secrets.
+
+## Инструменты
+
+- Системные (официальный репо Debian 13): `ansible-core` 2.19, `ansible-lint`, `yamllint`,
+  `pre-commit`, `gitleaks`, `docker`.
+- В проектном `.venv` (PyPI): `molecule`, `molecule-plugins[docker]`, `pytest-testinfra`
+  — см. `requirements-dev.txt`.
+- gitleaks из Debian (8.16) старше апстрима; периодически проверять
+  `apt policy gitleaks` — для нашей задачи (ключи/токены в коммитах) достаточно.
+
+## Коммиты
+
+Осмысленные, по одному этапу работы (план в сессии разработки). Формат —
+повелительное наклонение в тему коммита, например: `routing: идемпотентный
+awg-routing.sh с защитой от петли`. Без `--no-verify` (ворота не обходить).

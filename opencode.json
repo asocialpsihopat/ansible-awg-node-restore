@@ -1,0 +1,27 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "opencode/glm-5.3-flash-free",
+  "permissions": {
+    "edit": "allow",
+    "webfetch": "allow",
+    "bash": {
+      "*": "ask",
+      "ansible-lint*": "allow",
+      "yamllint*": "allow",
+      "ansible-playbook --syntax-check*": "allow",
+      "molecule *": "allow",
+      "pytest*": "allow",
+      "pre-commit *": "allow",
+      "pip install*": "allow",
+      "python -m venv*": "allow",
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git log*": "allow",
+      "git add*": "allow",
+      "git commit*": "allow",
+      "git check-ignore*": "allow",
+      "git ls-files*": "allow",
+      "rm *": "ask"
+    }
+  }
+}

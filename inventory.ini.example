@@ -1,0 +1,9 @@
+# Шаблон инвентаря. Скопируйте в inventory.local.ini (игнорируется .gitignore)
+# и укажите реальный адрес сервера. НЕ коммитить реальный хост в этот файл:
+# репозиторий публичный.
+
+[entry]
+# entry-server ansible_host=<РЕАЛЬНЫЙ_IP> ansible_user=root
+
+[entry:vars]
+# ansible_python_interpreter=/usr/bin/python3

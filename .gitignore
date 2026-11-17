@@ -1,0 +1,57 @@
+# ============================================================
+# Гигиена секретов: ПУБЛИЧНЫЙ репозиторий.
+# При добавлении любого нового пути с чувствительным содержимым
+# обновляйте этот файл И карту секретов в CONTRIBUTING.md
+# В ТОМ ЖЕ КОММИТЕ (см. AGENTS.md, раздел «Гигиена секретов»).
+# ============================================================
+
+# --- Секреты и артефакты пользователя (Приложение B ТЗ) ---
+# Реальные артефакты хранятся вне репозитория (~/secrets/ansible-vpn/)
+# и подключаются симлинками. Ни один из них не должен попадать в git.
+group_vars/all/vault.yml
+group_vars/*/vault.yml
+files/awg-backup.tar.gz
+files/awg1.conf
+files/awgram.db
+files/*.tar.gz
+*.vault
+vault-pass*
+vault-pass.txt
+.env
+.env.*
+
+# --- Локальные настройки ---
+inventory.local.ini
+inventory.local
+host_vars/*/local.yml
+group_vars/all/local.yml
+*.local.yml
+!.example.local.yml
+
+# --- Виртуальные окружения (никогда не коммитятся) ---
+.venv/
+venv/
+**/.venv/
+# В исключение попадают spec-файлы окружений, они коммитятся:
+!requirements-dev.txt
+!pyproject.toml
+
+# --- Кэши и рабочие следы инструментов ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+*.retry
+ansible.log
+molecule/*/tmp/          # рабочие каталоги molecule
+.molecule/               # кэш molecule (платформенные матрицы)
+pre-commit.log
+
+# --- Редакторы и ОС ---
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store

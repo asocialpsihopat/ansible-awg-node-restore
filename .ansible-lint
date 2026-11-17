@@ -1,0 +1,11 @@
+---
+# Профиль ansible-lint: production — максимально строгий (стандарт осень 2026).
+profile: production
+
+# Коллекции, входящие в ansible-пакет Debian 13, отдельно не ставим.
+exclude_paths:
+  - .venv
+  - .cache
+  - .git
+  - molecule/*/tmp
+  - files

@@ -1,0 +1,45 @@
+---
+# Ворота коммита для публичного репозитория.
+# Любой чувствительный файл не должен пройти мимо этих хуков.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-merge-conflict
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: [--baseline, .secrets.baseline]
+        exclude: (\.secrets\.baseline|TZ-ansible-vpn\.md)
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks (скан утечек секретов)
+        # Локальный бинарник из официального репозитория Debian (gitleaks 8.16).
+        # Root cause-заметка: локальный хук вместо внешнего репо — чтобы версия
+        # совпадала с установленной системной и не требовала сети.
+        entry: gitleaks protect --staged --redact -v
+        language: system
+        pass_filenames: false
+      - id: yamllint
+        name: yamllint (строгий профиль проекта)
+        entry: yamllint
+        language: system
+        types: [yaml]
+      - id: ansible-lint
+        name: ansible-lint (production-профиль)
+        entry: ansible-lint
+        language: system
+        files: ^(site\.yml|roles/|molecule/)
+        pass_filenames: false
+      - id: pytest-secrets
+        name: pytest tests/test_secrets.py (гигиена секретов)
+        entry: .venv/bin/pytest tests/test_secrets.py
+        language: system
+        files: ^(tests/|\.gitignore|group_vars/|files/)
+        pass_filenames: false
