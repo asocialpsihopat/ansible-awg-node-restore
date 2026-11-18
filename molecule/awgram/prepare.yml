@@ -1,0 +1,42 @@
+---
+# Подготовка контейнера: фикстурный бинарник и маркер скипа сервисных тестов.
+# get_url с file:// читает НА удалённой машине (в контейнере), поэтому фикстура
+# files/amd64 копируется в контейнер (prepare), а не подаётся с контроллера.
+- name: Подготовка
+  hosts: all
+  tasks:
+    - name: Обновить кэш apt
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 600
+
+    - name: Установить curl (зависимость ролей проекта)
+      ansible.builtin.package:
+        name: curl
+        state: present
+
+    - name: Каталог фикстур в контейнере (источник file:// для get_url)
+      ansible.builtin.file:
+        path: /tmp/molecule-fixtures
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Скопировать фикстурный бинарник awgram в контейнер
+      ansible.builtin.copy:
+        src: amd64
+        dest: /tmp/molecule-fixtures/amd64
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Создать маркер пропуска сервисных тестов awgram
+      ansible.builtin.file:
+        path: /tmp/awgram_skip_service
+        state: touch
+        owner: root
+        group: root
+        mode: "0644"
+      # touch при повторном prepare меняет mtime, но не содержит — идемпотентность
+      # molecule оценивает по converge, prepare допускает этот корректный changed.

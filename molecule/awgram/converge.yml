@@ -1,0 +1,7 @@
+---
+- name: Converge
+  hosts: all
+  vars_files:
+    - ../../group_vars/all/main.yml
+  roles:
+    - role: awgram

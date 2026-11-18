@@ -1,2 +1,127 @@
 ---
-# Реализация — на этапе роли awgram (см. план).
+# Роль awgram — Telegram-бот управления awg0 (ТЗ 3.6).
+
+- name: Assert — задан базовый URL релизов awgram
+  ansible.builtin.assert:
+    that: awgram_release_base_url | length > 0
+    fail_msg: >-
+      Не задан awgram_release_base_url (group_vars/inventory) — URL проекта
+      awgram зависит от апстрима, поэтому не вшит в роль.
+
+- name: Assert — секреты бота заданы в vault
+  ansible.builtin.assert:
+    that:
+      - awgram_telegram_bot_token is defined
+      - awgram_telegram_bot_token | length > 0
+      - awgram_admin_id is defined
+      - awgram_admin_id | length > 0
+    fail_msg: >-
+      Не заданы awgram_telegram_bot_token / awgram_admin_id — они должны
+      быть в group_vars/all/vault.yml (ansible-vault). BOT-02 запрещает
+      запуск бота без них; плейбук падает, а не молчит.
+
+# --- BOT-04: активен ли сервис (база копируется только ДО первого запуска) ---
+
+- name: Создать системную группу awgram
+  ansible.builtin.group:
+    name: "{{ awgram_system_group }}"
+    state: present
+    system: true
+
+- name: Создать системного пользователя awgram
+  ansible.builtin.user:
+    name: "{{ awgram_system_user }}"
+    group: "{{ awgram_system_group }}"
+    shell: /usr/sbin/nologin
+    home: "{{ awgram_data_dir }}"
+    create_home: false
+    system: true
+    state: present
+
+- name: Создать каталог данных awgram
+  ansible.builtin.file:
+    path: "{{ awgram_data_dir }}"
+    state: directory
+    owner: "{{ awgram_system_user }}"
+    group: "{{ awgram_system_group }}"
+    mode: "0750"
+
+# --- BOT-04: восстановление базы из files/awgram.db (до первого запуска) ---
+
+- name: Проверить наличие файла базы на контроллере
+  # Проверка на КОНТРОЛЛЕРЕ: files/awgram.db — симлинк на артефакт в
+  # ~/secrets/ansible-vpn/ (или фикстура molecule), на управляемой машине его нет.
+  # stat, а не lookup('first_found'): отсутствующий файл — штатное состояние
+  # (BOT-04 «если существует»), а не ошибка; become не нужен, права на чтение
+  # контроллера достаточно.
+  ansible.builtin.stat:
+    path: "{{ awgram_db_src }}"
+  delegate_to: localhost
+  become: false
+  register: awgram_db_src_stat
+
+- name: Восстановить базу awgram из files/awgram.db (BOT-04)
+  ansible.builtin.copy:
+    src: "{{ awgram_db_src }}"
+    dest: "{{ awgram_db_dest }}"
+    owner: "{{ awgram_system_user }}"
+    group: "{{ awgram_system_group }}"
+    mode: "{{ awgram_db_mode }}"
+    force: false
+  # force: false — база восстанавливается только ДО первого запуска: поверх
+  # уже существующей (живой) базы бота копировать нельзя — потеряются данные.
+  when: awgram_db_src_stat.stat.exists
+
+# --- BOT-01: скачивание последнего релиза amd64 ---
+
+- name: Проверить, существует ли уже бинарник awgram
+  ansible.builtin.stat:
+    path: "{{ awgram_binary_path }}"
+  register: awgram_binary_stat
+  when: not ansible_check_mode
+
+- name: Скачать бинарник awgram (последний релиз amd64)
+  ansible.builtin.get_url:
+    url: "{{ awgram_release_base_url }}/{{ awgram_arch }}"
+    dest: "{{ awgram_binary_path }}"
+    owner: "{{ awgram_binary_owner }}"
+    group: "{{ awgram_binary_group }}"
+    mode: "{{ awgram_binary_mode }}"
+    timeout: "{{ awgram_download_timeout_sec }}"
+  when: not awgram_binary_stat.stat.exists
+  notify: Перезапустить awgram
+
+# --- BOT-02: секреты через ansible-vault ---
+
+- name: Развернуть /etc/awgram.env (BOT-02, права 0640)
+  ansible.builtin.template:
+    src: awgram.env.j2
+    dest: "{{ awgram_env_file }}"
+    owner: "{{ awgram_env_owner }}"
+    group: "{{ awgram_env_group }}"
+    mode: "{{ awgram_env_mode }}"
+  no_log: true
+  notify: Перезапустить awgram
+
+# --- BOT-03: systemd-юнит ---
+
+- name: Развернуть systemd-юнит awgram.service
+  ansible.builtin.template:
+    src: awgram.service.j2
+    dest: /etc/systemd/system/{{ awgram_service }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Перезапустить awgram
+
+- name: Systemd daemon-reload
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: not awgram_skip_service | bool
+
+- name: Включить и запустить awgram
+  ansible.builtin.systemd:
+    name: "{{ awgram_service }}"
+    enabled: true
+    state: started
+  when: not ansible_check_mode and not awgram_skip_service | bool

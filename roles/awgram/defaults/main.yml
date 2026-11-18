@@ -1,2 +1,42 @@
 ---
-# Переменные роли awgram (см. plan и ТЗ).
+# Роль awgram — Telegram-бот управления awg0 (ТЗ 3.6, BOT-01..BOT-04, DoD A.6).
+
+# BOT-01: последний релиз awgram для amd64. Базовый URL задаётся переменной —
+# источник релизов зависит от апстрим-проекта; укажите реальный URL в
+# group_vars при развёртывании (assert ниже не даст уйти пустоте в URL).
+awgram_release_base_url: ""
+awgram_binary_path: /usr/local/bin/awgram
+awgram_binary_owner: root
+awgram_binary_group: root
+awgram_binary_mode: "0755"
+
+# Служебный пользователь: бот не нуждается в root — управляет awg0 через
+# sudo-free systemctl-скилл? NB: systemd-юнит работает от root-пользователя
+# по умолчанию; отдельный пользователь добавлен для структуры данных.
+# ПРИМЕЧАНИЕ: если апстрим-бину требуется root для управления awg0
+# (systemctl restart awg-quick@awg0), оставьте DynamicUser выключенным.
+awgram_system_user: awgram
+awgram_system_group: awgram
+
+# Данные и секреты (BOT-02). Значение дублируется в group_vars/all/main.yml
+# (инвентарный уровень); здесь — fallback для molecule-сценариев без group_vars.
+awgram_data_dir: /var/lib/awgram
+awgram_env_file: /etc/awgram.env
+awgram_env_owner: root
+awgram_env_group: "{{ awgram_system_group }}"
+awgram_env_mode: "0640"                 # BOT-02: права 0640, не world-readable
+
+# Сервис (BOT-03): бот управляет awg0, awg1 НЕ требуется.
+awgram_service: awgram
+awgram_after_units: awg-quick@awg0.service network-online.target
+awgram_wants_units: network-online.target
+# Перезапуск awg0 ботом требует полномочий; политику задаёт polkit/sudo
+# на живом сервере (вне скоупа роли — см. README).
+
+# BOT-04: восстановление базы (опционально, симлинк files/awgram.db).
+awgram_db_src: "{{ playbook_dir }}/files/awgram.db"
+awgram_db_dest: "{{ awgram_data_dir }}/awgram.db"
+awgram_db_mode: "0600"
+
+# Таймаут скачивания релиза (сеть может быть медленной).
+awgram_download_timeout_sec: 60
