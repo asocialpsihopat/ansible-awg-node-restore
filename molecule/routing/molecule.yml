@@ -22,6 +22,9 @@ provisioner:
         # Тестовые значения: endpoint из зарезервированного диапазона
         # документации (RFC 5737) — не реальный адрес.
         awg1_endpoint_ip: 203.0.113.10
+        # Оффлайн-источник CIDR Telegram (сетевые тесты не зависят от интернета):
+        # фикстура копируется в контейнер prepare.yml.
+        routing_telegram_cidr_url: file:///usr/share/awg-test/telegram-cidr.txt
 verifier:
   name: testinfra
 scenario:

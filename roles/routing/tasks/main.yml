@@ -65,3 +65,6 @@
     name: "{{ routing_service_name }}"
     enabled: true
     state: started
+
+- name: Настроить маршрутизацию трафика Telegram через awg1 (RT-TG-01..04)
+  ansible.builtin.include_tasks: telegram.yml

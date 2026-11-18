@@ -1,0 +1,28 @@
+---
+# Подготовка контейнера: dummy-интерфейс awg1 (имитация туннеля), как в
+# основном сценарии routing. Сама опция Telegram выключена — проверяется,
+# что роль НЕ создаёт артефакты и не зависит от состояния интерфейса.
+- name: Подготовка
+  hosts: all
+  tasks:
+    - name: Обновить кэш apt
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 600
+
+    - name: Установить iproute2
+      ansible.builtin.package:
+        name: iproute2
+        state: present
+
+    - name: Создать dummy-интерфейс awg1 (имитация туннеля)
+      ansible.builtin.command:
+        cmd: ip link add awg1 type dummy
+        creates: /sys/class/net/awg1
+
+    - name: Поднять dummy-интерфейс awg1
+      ansible.builtin.command:
+        cmd: ip link set awg1 up
+      # Обоснование: установка up на уже поднятый линк ничего не меняет —
+      # команда по природе идемпотентна, changed=True от ansible лжив.
+      changed_when: false

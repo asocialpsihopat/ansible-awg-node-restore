@@ -26,3 +26,19 @@
       # Обоснование: установка up на уже поднятый линк ничего не меняет —
       # команда по природе идемпотентна, changed=True от ansible лжив.
       changed_when: false
+
+    - name: Каталог тестовых фикстур (Telegram CIDR)
+      ansible.builtin.file:
+        path: /usr/share/awg-test
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Скопировать фикстуру списка CIDR Telegram
+      ansible.builtin.copy:
+        src: telegram-cidr.txt
+        dest: /usr/share/awg-test/telegram-cidr.txt
+        owner: root
+        group: root
+        mode: "0644"

@@ -32,3 +32,47 @@ routing_awg1_endpoint_ip: "{{ awg1_endpoint_ip | default('') }}"
 
 # Файл состояния последнего режима (warp|fallback) для идемпотентности скрипта.
 routing_state_path: /run/awg-routing.state
+
+# --- Маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04) ---
+# Пользовательские (инвентарные) переменные ТЗ — awg_telegram_route_enabled и
+# awg_telegram_route_interval — объявлены в group_vars/all/main.yml (раздел
+# Routing). Здесь — внутренние значения роли с префиксом routing_telegram_;
+# они подхватывают инвентарные с осмысленными умолчаниями для molecule-тестов.
+routing_telegram_enabled: "{{ awg_telegram_route_enabled | default(true) }}"
+routing_telegram_interval: "{{ awg_telegram_route_interval | default('4h') }}"
+
+# Имя systemd-юнита и пути (скрипт/окружение/кэш — стиль роли routing).
+routing_telegram_service_name: awg-telegram-route
+routing_telegram_script_path: /usr/local/bin/awg-telegram-route.sh
+routing_telegram_env_path: /etc/default/awg-telegram-route
+routing_telegram_state_dir: /var/lib/awg-telegram   # каталог проекта: безопасно удалять при отключении
+routing_telegram_cache_file: "{{ routing_telegram_state_dir }}/telegram-cidr.txt"
+
+# Официальный список CIDR Telegram; кэшируется при каждом успешном запуске.
+routing_telegram_cidr_url: https://core.telegram.org/resources/cidr.txt
+# Таймаут скачивания, сек. Короткий осознанно: сам core.telegram.org может быть
+# недоступен без готового маршрута («курица и яйцо») — тогда используется кэш
+# или встроенный список.
+routing_telegram_fetch_timeout: 8
+
+# Отдельная таблица + ip rule (НЕ маршруты в main!). Telegram заблокирован в РФ,
+# его CIDRs попадают в BGP-фид antifilter (таблица routing_table_rf, pref 20000):
+# без перехвата трафик Telegram ушёл бы через WARP. Таблица Telegram НЕ содержит
+# default — нематч-пакеты проходят к следующим правилам (тот же механизм, что и
+# у таблицы РФ).
+routing_telegram_table: 102
+# Приоритет правила: endpoint (защита от петли) < Telegram < РФ-правило.
+routing_telegram_rule_pref: 15000
+
+# Периодичность запуска (RT-TG-03). OnBootSec — маршруты не персистентны и
+# пропадают при перезагрузке и при падении/рестарте awg1 (Table = off, CL-02,
+# ядро удаляет маршруты исчезнувшего устройства). OnUnitActiveSec — обновление
+# списка CIDR (Telegram меняет диапазоны редко, по умолчанию 4 ч).
+routing_telegram_boot_delay: "3min"
+routing_telegram_random_delay_sec: 120
+
+# Drop-in для awg-quick@awg1 (RT-TG-04): применять маршруты сразу после подъёма
+# туннеля, не дожидаясь таймера — рестарт awg1 watchdog'ом не должен оставлять
+# бота без Telegram на срок до 4 ч.
+routing_telegram_dropin_dir: /etc/systemd/system/awg-quick@awg1.service.d
+routing_telegram_dropin_file: telegram-routes.conf

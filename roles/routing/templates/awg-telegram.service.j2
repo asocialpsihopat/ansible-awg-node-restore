@@ -1,0 +1,14 @@
+# Маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04).
+# Юнит статический (без [Install]): запускается таймером, обработчиком роли
+# и ExecStartPost из drop-in awg-quick@awg1. After, а не Requires: недоступный
+# туннель не должен ломать юнит — скрипт сам уходит в STATUS=skip (RT-TG-03).
+[Unit]
+Description=Маршрутизация трафика Telegram через awg1 (RT-TG-01..04)
+Documentation=file://{{ routing_telegram_script_path }}
+After=network-online.target awg-quick@awg1.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ routing_telegram_script_path }}

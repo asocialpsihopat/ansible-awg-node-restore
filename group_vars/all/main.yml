@@ -69,6 +69,18 @@ awg_health_logrotate_days: 14
 routing_table_warp: 100
 routing_table_awg1: 101
 
+# --- Маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04) ---
+# Пользовательские (инвентарные) переменные ТЗ; внутренние значения роли —
+# routing_telegram_* в roles/routing/defaults/main.yml.
+# Сервер по умолчанию считается частично изолированным: прямого доступа к
+# серверам Telegram нет, весь трафик к ним идёт через awg1. На сервере без
+# ограничений опция отключается вручную (в inventory переопределить на false);
+# отключённое состояние — гарантированное отсутствие юнитов, drop-in и маршрутов.
+awg_telegram_route_enabled: true
+# Период обновления списка CIDR Telegram (OnUnitActiveSec таймера, RT-TG-03):
+# список со временем меняется, диапазоны Telegram меняются редко — 4 ч достаточно.
+awg_telegram_route_interval: "4h"
+
 # --- Watchdog'и (раздел 3.5 ТЗ; общие для роли healthcheck и её env-конфига) ---
 # NB: ТЗ HC-W3 упоминает awg-quick@warp, но acceptance-критерий №1 — wg-quick@warp
 # (нативный WireGuard, WR-01). По acceptance берём wg-quick; значение переопределяемо.
