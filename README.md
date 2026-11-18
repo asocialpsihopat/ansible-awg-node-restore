@@ -1,0 +1,147 @@
+# deploy-vpn
+
+Полностью автоматизированный, идемпотентный Ansible-проект: развёртывание и
+миграция VPN-сервера на **Debian 13 (trixie)**. Один плейбук `site.yml`
+поднимает:
+
+- **AmneziaWG-сервер `awg0`** — обфусцированный WireGuard-сервер для клиентов
+  (установщик bivlked, восстановление из бэкапа с побайтовой верификацией
+  параметров обфускации);
+- **клиентский туннель `awg1`** — исходящий канал до зарубежного сервера;
+- **Cloudflare WARP** (`warp`) — выход для российского трафика;
+- **каскадную маршрутизацию**: РФ-трафик → WARP, НЕ-РФ → `awg1`, немедленный
+  fallback при сбоях и немедленный возврат;
+- **health-check'и** с автовосстановлением (watchdog'и WARP и `awg1`);
+- **маршрутизацию трафика Telegram через `awg1`** (отключаемая опция) —
+  доступность Telegram-бота на сервере с ограниченным доступом;
+- **Telegram-бот `awgram`** — управление сервером из Telegram.
+
+Источник истины по требованиям — [`TZ-ansible-vpn.md`](TZ-ansible-vpn.md).
+Правила разработки, карта секретов и протокол root cause —
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Структура
+
+| Роль | Требования ТЗ | Назначение |
+|---|---|---|
+| `amneziawg` | AWG-01..06 | Установка bivlked, восстановление `awg0` из бэкапа, верификация обфускации |
+| `awg_client` | CL-01..05 | Туннель `awg1` из входного конфига, порядок запуска после `awg1` |
+| `warp` | WR-01..03 | Cloudflare WARP (нативный WG), BGP-фид antifilter в таблице РФ |
+| `routing` | RT-01..06, RT-TG-01..04 | Каскад `awg-routing.sh` + Telegram-маршруты `awg-telegram-route.sh` |
+| `healthcheck` | HC-*, NF-03/07 | Watchdog'и с машиночитаемым статусом (`STATUS=...` в journald) |
+| `awgram` | BOT-01..05 | Telegram-бот: бинарник релиза, env через vault, восстановление базы |
+
+Порядок ролей в `site.yml` не менять: `amneziawg → awg_client → warp →
+routing → healthcheck → awgram`.
+
+## Как развернуть
+
+### 1. Артефакты пользователя
+
+Ключи проектом **не генерируются**. Входные артефакты хранятся вне
+репозитория (`~/secrets/ansible-vpn/`, права `0700`/`0600`) и подключаются
+симлинками в `files/` — подробности и таблица артефактов:
+[`files/README.md`](files/README.md).
+
+```bash
+ln -s ~/secrets/ansible-vpn/awg-backup.tar.gz files/awg-backup.tar.gz
+ln -s ~/secrets/ansible-vpn/awg1.conf        files/awg1.conf
+ln -s ~/secrets/ansible-vpn/awgram.db        files/awgram.db   # опционально
+```
+
+### 2. Vault-секреты
+
+Структура `group_vars/all/vault.yml` — в [`vault.yml.example`](vault.yml.example):
+эталон обфускации (`expected_obfuscation`), токен бота
+(`awgram_telegram_bot_token`), ID администратора (`awgram_admin_id`).
+
+```bash
+ansible-vault create --vault-password-file ~/secrets/ansible-vpn/vault-pass \
+  group_vars/all/vault.yml
+```
+
+Эталон обфускации можно не задавать — роль `amneziawg` извлечёт его из бэкапа
+автоматически; явное значение предпочтительнее (расхождение ловится до
+перезаписи конфига).
+
+### 3. Инвентарь
+
+Скопируйте [`inventory.ini.example`](inventory.ini.example) в
+`inventory.local.ini` (игнорируется git) и укажите реальный хост и
+`awg1_internal_ip` — внутренний адрес удалённого AWG1-сервера (используется
+health-check'ом `awg1`).
+
+### 4. Запуск
+
+```bash
+ansible-galaxy collection install -r requirements.yml   # зависимости
+ansible-playbook site.yml --ask-vault-pass              # первый прогон
+ansible-playbook site.yml --ask-vault-pass              # второй: changed=0
+```
+
+Ключевые настраиваемые переменные (все с комментариями в
+`group_vars/all/main.yml`):
+
+- `awgram_release_base_url` — URL релизов awgram (зависит от апстрима);
+- `awg1_internal_ip` — из inventory, см. выше;
+- `awg_telegram_route_enabled` — маршрутизация Telegram через `awg1`
+  (по умолчанию `true`; на сервере без ограничений отключить в inventory).
+
+## Как запустить тесты
+
+Требуется venv с ansible-core/molecule (`source .venv/bin/activate`);
+линтеры — системные.
+
+```bash
+molecule test -s awg_client
+molecule test -s warp
+molecule test -s routing            # каскад + Telegram-маршруты (25 проверок)
+molecule test -s routing-telegram-off  # гарантированная очистка при отключении
+molecule test -s healthcheck
+molecule test -s awgram
+
+pytest tests/                       # юнит-тесты (обфускация AWG-05, гигиена секретов)
+ansible-lint site.yml roles/        # профиль production
+yamllint .
+ansible-playbook site.yml --syntax-check
+pre-commit run --all-files          # все ворота разом
+```
+
+Сценарии Molecule проверяют логику правил, а не работу туннелей: интерфейсы
+имитируются dummy-устройствами, сетевые проверки — шимами и фикстурами.
+Идемпотентность проверяется шагом `idempotence` (второй converge должен дать
+`changed=0`).
+
+## Ограничение: Molecule для роли amneziawg
+
+Для роли `amneziawg` Molecule-сценарий **не создан** и полный прогон
+невозможен: установка bivlked требует модулей ядра AmneziaWG и перезагрузок,
+в контейнере это не воспроизводится. Покрытие роли — линтинг,
+`--check`-режим на живом сервере (где применимо) и юнит-тесты критической
+логики (`tests/test_obf_verification.py` — побайтовая верификация
+обфускации AWG-05). Это задокументированное ограничение ТЗ (раздел 7),
+не пробел в тестах.
+
+## Acceptance-чеклист (ТЗ, раздел 6)
+
+| # | Критерий | Покрытие |
+|---|---|---|
+| 1 | Чистая установка: `awg show` показывает `awg0` и `awg1`; сервисы активны | вручную на VPS |
+| 2 | Обфускация побайтово совпадает с эталоном после restore | автоматически (`tests/test_obf_verification.py`) + вручную п.1 |
+| 3 | Норма маршрутизации: НЕ-РФ → `awg1` (зарубежный IP), РФ → WARP | вручную на VPS (`curl ifconfig.me`, `traceroute`) |
+| 4 | Сбой WARP → немедленный fallback РФ-трафика на `awg1`; возврат при восстановлении | molecule `healthcheck` (симуляция) + вручную |
+| 5 | Сбой AWG1 → watchdog с экспоненциальной задержкой, автоподъём | molecule `healthcheck` + вручную |
+| 6 | Перезагрузка entry-сервера: всё восстанавливается без ручного вмешательства | вручную (reboot) |
+| 7 | Идемпотентность: второй прогон → `changed=0` (кроме таймеров) | molecule (шаг idempotence) + вручную на VPS |
+| 8 | Telegram-маршруты через `awg1`, восстановление после рестарта туннеля, полная очистка при отключении | molecule `routing` + `routing-telegram-off` + вручную |
+
+## Как воспроизвести проблемы
+
+1. Логи плейбука: `ansible-playbook site.yml -vvv` (или `-e ansible_verbose=vv`).
+2. Логи health-check на сервере: `journalctl -t awg-telegram-route -t warp-watchdog ...`
+   — все скрипты пишут машиночитаемые строки `STATUS=ok|skip|fail component=...`.
+3. Molecule-контейнер для ручной отладки: `molecule converge -s <роль>`,
+   затем `molecule login -s <роль>`.
+4. Ошибку в коде — исправлять по протоколу root cause
+   ([`CONTRIBUTING.md`](CONTRIBUTING.md)): воспроизвести минимально, прочитать
+   логи, исправить причину, добавить регрессионный тест.
