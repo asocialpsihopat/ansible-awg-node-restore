@@ -19,14 +19,13 @@ provisioner:
   inventory:
     host_vars:
       awg-awgram:
-        # BOT-01: фикстурный бинарник по file:// (файл кладётся в контейнер
-        # prepare.yml — get_url читает file:// НА удалённой машине).
-        awgram_release_base_url: "file:///tmp/molecule-fixtures"
-        # Тестовые секреты (фикстуры, НЕ настоящие значения; NB: формат
-        # намеренно не соответствует паттернам токенов Telegram — см. test_secrets).
+        # Upstream install.sh в Molecule не запускается (нет сети/токена):
+        # prepare.yml предзасевает setup.conf, config.toml, env и бинарник.
+        # Тестовые секреты (фикстуры, НЕ настоящие значения; формат намеренно
+        # не соответствует паттернам токенов Telegram — см. test_secrets).
         awgram_telegram_bot_token: FIXTURE-BOT-TOKEN-PLACEHOLDER
         awgram_admin_id: "42"
-        # Флаг для тестирования: пропустить управление сервисом awgram (idempотентность).
+        # Флаг для тестирования: не управлять сервисом awgram.
         awgram_skip_service: true
 verifier:
   name: testinfra

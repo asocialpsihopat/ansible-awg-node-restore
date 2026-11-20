@@ -1,4 +1,10 @@
-"""Testinfra-проверки роли awgram (DoD A.6, TST-03)."""
+"""Testinfra-проверки роли awgram (DoD A.6, TST-03).
+
+Роль — первичная установка upstream install.sh (v0.13.4, hardened).
+В Molecule установка предзасеяна (setup.conf + фикстуры), поэтому
+проверяются: no-op при повторном прогоне, права секретов upstream,
+восстановление базы и отсутствие самодельного /etc/awgram.env.
+"""
 
 import pytest
 
@@ -8,35 +14,54 @@ def test_binary_deployed_executable(host):
     assert binary.exists
     assert binary.user == "root"
     assert binary.mode == 0o755
-    # Фикстура — исполняемый шелл-скрипт (get_url сохранил права).
+    # Фикстура — исполняемый шелл-скрипт.
     assert host.run("/usr/local/bin/awgram").rc == 0
 
 
-def test_env_file_permissions_0640(host):
-    # BOT-02: /etc/awgram.env существует с правами 0640 (root:awgram).
-    env = host.file("/etc/awgram.env")
+def test_upstream_setup_conf_present(host):
+    # Маркер установки upstream: повторный converge не вызывает install.sh.
+    conf = host.file("/etc/awgram/setup.conf")
+    assert conf.exists
+    content = conf.content_string
+    assert "MODE=hardened" in content
+    assert "VERSION=v0.13.4" in content
+
+
+def test_env_file_permissions_0600(host):
+    # BOT-02: токен в /etc/awgram/env, 0600, только root.
+    env = host.file("/etc/awgram/env")
     assert env.exists
     assert env.user == "root"
-    assert env.group == "awgram"
-    assert env.mode == 0o640
+    assert env.mode == 0o600
+    assert "AWGRAM_TOKEN=" in env.content_string
 
 
-def test_env_file_contains_vault_secrets(host):
-    # Тестовые фикстуры из molecule host_vars (не настоящие токены).
-    env = host.file("/etc/awgram.env").content_string
-    assert "TELEGRAM_BOT_TOKEN=FIXTURE-BOT-TOKEN-PLACEHOLDER" in env
-    assert "ADMIN_ID=42" in env
+def test_config_file_permissions_0640(host):
+    # upstream: config.toml 0640 root:awgram (читает сервисный пользователь).
+    conf = host.file("/etc/awgram/config.toml")
+    assert conf.exists
+    assert conf.user == "root"
+    assert conf.group == "awgram"
+    assert conf.mode == 0o640
 
 
-def test_service_unit_after_awg0_not_awg1(host):
-    # BOT-03: бот управляет awg0, awg1 не требуется.
-    unit = host.file("/etc/systemd/system/awgram.service").content_string
-    assert "After=awg-quick@awg0.service" in unit
-    assert "awg-quick@awg1" not in unit
+def test_no_legacy_env_file(host):
+    # Самодельный /etc/awgram.env удалён: источник истины — /etc/awgram/env.
+    assert not host.file("/etc/awgram.env").exists
+
+
+def test_service_unit_from_upstream(host):
+    unit = host.file("/etc/systemd/system/awgram.service")
+    # В Molecule установщик не запускался (setup.conf предзасеян), поэтому
+    # unit может отсутствовать — это ожидаемо. Если он есть, проверяем
+    # контракт BOT-03: без зависимости от awg1.
+    if unit.exists:
+        content = unit.content_string
+        assert "awg-quick@awg1" not in content
+        assert "User=awgram" in content
 
 
 def test_service_enabled_and_active(host):
-    # Skip this test if awgram service management is disabled (test environment).
     if host.file("/tmp/awgram_skip_service").exists:
         pytest.skip("awgram service management skipped in test environment")
     svc = host.service("awgram")
@@ -45,9 +70,7 @@ def test_service_enabled_and_active(host):
 
 
 def test_db_restored_before_first_start(host):
-    # BOT-04: files/awgram.db существовал — скопирован в data_dir до запуска.
-    # Не скипается по маркеру: копирование базы выполняется и при
-    # awgram_skip_service=true (сервис не стартует, но база — до первого запуска).
+    # BOT-04: files/awgram.db существовал — скопирован в data_dir.
     db = host.file("/var/lib/awgram/awgram.db")
     assert db.exists
     assert db.user == "awgram"

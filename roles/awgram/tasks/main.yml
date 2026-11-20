@@ -1,14 +1,7 @@
 ---
-# Роль awgram — Telegram-бот управления awg0 (ТЗ 3.6).
+# Роль awgram — Telegram-бот управления awg0 (ТЗ 3.6, BOT-01..BOT-05).
 
-- name: Assert — задан базовый URL релизов awgram
-  ansible.builtin.assert:
-    that: awgram_release_base_url | length > 0
-    fail_msg: >-
-      Не задан awgram_release_base_url (group_vars/inventory) — URL проекта
-      awgram зависит от апстрима, поэтому не вшит в роль.
-
-- name: Assert — секреты бота заданы в vault
+- name: Assert — секреты бота заданы в vault (BOT-02)
   ansible.builtin.assert:
     that:
       - awgram_telegram_bot_token is defined
@@ -20,7 +13,17 @@
       быть в group_vars/all/vault.yml (ansible-vault). BOT-02 запрещает
       запуск бота без них; плейбук падает, а не молчит.
 
-# --- BOT-04: активен ли сервис (база копируется только ДО первого запуска) ---
+- name: Assert — путь manage-скрипта пригоден для hardened-режима
+  ansible.builtin.assert:
+    that:
+      - awgram_manage_script is match('^/')
+      - "' ' not in awgram_manage_script"
+    fail_msg: >-
+      awgram_manage_script должен быть абсолютным путём без пробелов:
+      установщик в hardened-режиме добавляет его в sudoers (пробел меняет
+      смысл правила).
+
+# --- Пользователь и каталог данных (нужны до восстановления базы) ---
 
 - name: Создать системную группу awgram
   ansible.builtin.group:
@@ -38,7 +41,7 @@
     system: true
     state: present
 
-- name: Создать каталог данных awgram
+- name: Создать каталог данных awgram (0750)
   ansible.builtin.file:
     path: "{{ awgram_data_dir }}"
     state: directory
@@ -46,14 +49,11 @@
     group: "{{ awgram_system_group }}"
     mode: "0750"
 
-# --- BOT-04: восстановление базы из files/awgram.db (до первого запуска) ---
+# --- BOT-04: восстановление базы ДО первого запуска ---
 
 - name: Проверить наличие файла базы на контроллере
-  # Проверка на КОНТРОЛЛЕРЕ: files/awgram.db — симлинк на артефакт в
-  # ~/secrets/ansible-vpn/ (или фикстура molecule), на управляемой машине его нет.
-  # stat, а не lookup('first_found'): отсутствующий файл — штатное состояние
-  # (BOT-04 «если существует»), а не ошибка; become не нужен, права на чтение
-  # контроллера достаточно.
+  # files/awgram.db — симлинк на артефакт в ~/secrets/ansible-vpn/
+  # (или фикстура molecule); на управляемой машине его нет.
   ansible.builtin.stat:
     path: "{{ awgram_db_src }}"
   delegate_to: localhost
@@ -69,59 +69,119 @@
     mode: "{{ awgram_db_mode }}"
     force: false
   # force: false — база восстанавливается только ДО первого запуска: поверх
-  # уже существующей (живой) базы бота копировать нельзя — потеряются данные.
+  # живой базы копировать нельзя (потеряются данные бота).
   when: awgram_db_src_stat.stat.exists
 
-# --- BOT-01: скачивание последнего релиза amd64 ---
+# --- BOT-01: первичная установка upstream install.sh (пиннинг + hardened) ---
 
-- name: Проверить, существует ли уже бинарник awgram
+- name: Проверить, установлен ли уже awgram (маркер upstream)
   ansible.builtin.stat:
-    path: "{{ awgram_binary_path }}"
-  register: awgram_binary_stat
+    path: "{{ awgram_setup_conf }}"
+  register: awgram_setup_conf_stat
+
+- name: Установка awgram (только если ещё не установлен)
+  when:
+    - not awgram_setup_conf_stat.stat.exists
+    - not ansible_check_mode
+  block:
+    - name: Скачать пиннированный install.sh (sha256 из defaults)
+      ansible.builtin.get_url:
+        url: "{{ awgram_installer_url }}"
+        dest: "{{ awgram_installer_path }}"
+        checksum: "{{ awgram_installer_checksum }}"
+        owner: root
+        group: root
+        mode: "0700"
+        timeout: 120
+
+    - name: "Установить awgram (пиннированная версия, hardened)"
+      ansible.builtin.command:
+        argv:
+          - "{{ awgram_installer_path }}"
+          - install
+          - --lang
+          - "{{ awgram_lang }}"
+          - --mode
+          - "{{ awgram_mode }}"
+          - --version
+          - "{{ awgram_version }}"
+          - --admins
+          - "{{ awgram_admin_id }}"
+          - --script-path
+          - "{{ awgram_manage_script }}"
+          - --clients-dir
+          - "{{ awgram_clients_dir }}"
+          - --yes
+        creates: "{{ awgram_setup_conf }}"
+      environment:
+        # Токен не виден в ps/истории shell (BOT-02); в лог задачи не пишем.
+        AWGRAM_TOKEN: "{{ awgram_telegram_bot_token }}"
+      no_log: true
+      # Обоснование command: install.sh — официальный установщик апстрима
+      # (скачивает бинарник с sha256, генерирует config/env, sudoers, unit);
+      # идиоматичного модуля нет. `creates` + stat выше дают идемпотентность.
+
+    - name: Удалить скачанный установщик после успешной установки
+      ansible.builtin.file:
+        path: "{{ awgram_installer_path }}"
+        state: absent
+
+# --- Проверка результата установки (BOT-01/BOT-02) ---
+
+- name: Проверить артефакты установки awgram
   when: not ansible_check_mode
+  block:
+    - name: Собрать сведения об артефактах upstream
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ awgram_setup_conf }}"
+        - "{{ awgram_binary_path }}"
+        - "{{ awgram_config_file }}"
+        - "{{ awgram_env_file }}"
+      register: awgram_artifacts
 
-- name: Скачать бинарник awgram (последний релиз amd64)
-  ansible.builtin.get_url:
-    url: "{{ awgram_release_base_url }}/{{ awgram_arch }}"
-    dest: "{{ awgram_binary_path }}"
-    owner: "{{ awgram_binary_owner }}"
-    group: "{{ awgram_binary_group }}"
-    mode: "{{ awgram_binary_mode }}"
-    timeout: "{{ awgram_download_timeout_sec }}"
-  when: not awgram_binary_stat.stat.exists
-  notify: Перезапустить awgram
+    - name: Assert — установщик создал все артефакты
+      ansible.builtin.assert:
+        that:
+          - awgram_artifacts.results | selectattr('stat.exists') | list | length == 4
+        fail_msg: >-
+          Установка awgram неполная: отсутствует один из файлов
+          ({{ awgram_setup_conf }}, {{ awgram_binary_path }},
+          {{ awgram_config_file }}, {{ awgram_env_file }}). Смотрите
+          вывод install.sh и journalctl -u awgram.
 
-# --- BOT-02: секреты через ansible-vault ---
+    # Секреты: env 0600 (владелец root), config 0640 root:awgram.
+    - name: Проверить права env и config (BOT-02)
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+      loop:
+        - path: "{{ awgram_env_file }}"
+          mode: "0600"
+        - path: "{{ awgram_config_file }}"
+          mode: "0640"
+      register: awgram_secret_files
 
-- name: Развернуть /etc/awgram.env (BOT-02, права 0640)
-  ansible.builtin.template:
-    src: awgram.env.j2
-    dest: "{{ awgram_env_file }}"
-    owner: "{{ awgram_env_owner }}"
-    group: "{{ awgram_env_group }}"
-    mode: "{{ awgram_env_mode }}"
-  no_log: true
-  notify: Перезапустить awgram
+    - name: Assert — секреты недоступны посторонним (BOT-02)
+      ansible.builtin.assert:
+        that:
+          - item.stat.mode == item.item.mode
+          - item.stat.pw_name == 'root'
+        fail_msg: >-
+          {{ item.item.path }} имеет режим {{ item.stat.mode }}
+          (ожидался {{ item.item.mode }}) или владельца
+          {{ item.stat.pw_name }}. BOT-02 требует закрыть секреты.
+      loop: "{{ awgram_secret_files.results }}"
+      loop_control:
+        label: "{{ item.item.path }}"
 
-# --- BOT-03: systemd-юнит ---
+# --- BOT-03: сервис (awg1 не требуется) ---
 
-- name: Развернуть systemd-юнит awgram.service
-  ansible.builtin.template:
-    src: awgram.service.j2
-    dest: /etc/systemd/system/{{ awgram_service }}.service
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Перезапустить awgram
-
-- name: Systemd daemon-reload
-  ansible.builtin.systemd:
-    daemon_reload: true
-  when: not awgram_skip_service | bool
-
-- name: Включить и запустить awgram
+- name: Включить и запустить awgram (BOT-03)
   ansible.builtin.systemd:
     name: "{{ awgram_service }}"
     enabled: true
     state: started
-  when: not ansible_check_mode and not awgram_skip_service | bool
+  when:
+    - not ansible_check_mode
+    - not awgram_skip_service | bool

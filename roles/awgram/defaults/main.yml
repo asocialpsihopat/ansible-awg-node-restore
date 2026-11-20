@@ -1,42 +1,52 @@
 ---
-# Роль awgram — Telegram-бот управления awg0 (ТЗ 3.6, BOT-01..BOT-04, DoD A.6).
+# Роль awgram — Telegram-бот управления awg0 через upstream awgram
+# (ТЗ 3.6, BOT-01..BOT-05). Установка идёт штатным install.sh проекта
+# ekuraev/awgram: он скачивает бинарник с проверкой sha256, пишет
+# /etc/awgram/config.toml и /etc/awgram/env, ставит сервис и awgram-setup.
+#
+# Роль — ТОЛЬКО первичная установка: если /etc/awgram/setup.conf уже есть,
+# установщик не вызывается. Обновления выполняются вручную
+# (`awgram-setup update`), чтобы апстрим не менял конфигурацию неожиданно.
 
-# BOT-01: последний релиз awgram для amd64. Базовый URL задаётся переменной —
-# источник релизов зависит от апстрим-проекта; укажите реальный URL в
-# group_vars при развёртывании (assert ниже не даст уйти пустоте в URL).
-awgram_release_base_url: ""
+# --- BOT-01: пиннинг установщика ---
+# Версия, sha256 и репозиторий фиксируются (tests/test_pinning.py); latest
+# не используется. Обновление — правка трёх значений + повторный acceptance.
+awgram_repo: ekuraev/awgram
+awgram_version: v0.13.4
+awgram_installer_asset: install.sh
+awgram_installer_sha256: 1be5dac194a259eebf1d7114ee20fa33000c09bbd99a435473d6fca5e4b91125  # pragma: allowlist secret (публичный sha256 релиза)
+awgram_installer_checksum: "sha256:{{ awgram_installer_sha256 }}"
+awgram_installer_url: >-
+  https://github.com/{{ awgram_repo }}/releases/download/{{ awgram_version }}/{{
+  awgram_installer_asset }}
+awgram_installer_path: /root/awgram-install.sh
+
+# --- Параметры установки ---
+awgram_lang: ru
+# hardened: сервис работает от пользователя awgram, управление awg0 — через
+# sudoers-правило установщика (root-режим не нужен).
+awgram_mode: hardened
+# НЕ дефолтный каталог manage-скрипта: установщик выдаёт ACL на clients_dir,
+# а /root/awg содержит приватные ключи сервера.
+awgram_manage_script: /root/awg/manage_amneziawg.sh
+awgram_clients_dir: /root/awg/clients
+
+# --- Пути, которыми управляет upstream install.sh ---
 awgram_binary_path: /usr/local/bin/awgram
-awgram_binary_owner: root
-awgram_binary_group: root
-awgram_binary_mode: "0755"
+awgram_setup_path: /usr/local/bin/awgram-setup
+awgram_setup_conf: /etc/awgram/setup.conf
+awgram_config_file: /etc/awgram/config.toml
+awgram_env_file: /etc/awgram/env
+awgram_service: awgram
 
-# Служебный пользователь: бот не нуждается в root — управляет awg0 через
-# sudo-free systemctl-скилл? NB: systemd-юнит работает от root-пользователя
-# по умолчанию; отдельный пользователь добавлен для структуры данных.
-# ПРИМЕЧАНИЕ: если апстрим-бину требуется root для управления awg0
-# (systemctl restart awg-quick@awg0), оставьте DynamicUser выключенным.
+# --- Данные и база (BOT-04) ---
+awgram_data_dir: /var/lib/awgram
 awgram_system_user: awgram
 awgram_system_group: awgram
-
-# Данные и секреты (BOT-02). Значение дублируется в group_vars/all/main.yml
-# (инвентарный уровень); здесь — fallback для molecule-сценариев без group_vars.
-awgram_data_dir: /var/lib/awgram
-awgram_env_file: /etc/awgram.env
-awgram_env_owner: root
-awgram_env_group: "{{ awgram_system_group }}"
-awgram_env_mode: "0640"                 # BOT-02: права 0640, не world-readable
-
-# Сервис (BOT-03): бот управляет awg0, awg1 НЕ требуется.
-awgram_service: awgram
-awgram_after_units: awg-quick@awg0.service network-online.target
-awgram_wants_units: network-online.target
-# Перезапуск awg0 ботом требует полномочий; политику задаёт polkit/sudo
-# на живом сервере (вне скоупа роли — см. README).
-
-# BOT-04: восстановление базы (опционально, симлинк files/awgram.db).
 awgram_db_src: "{{ playbook_dir }}/files/awgram.db"
 awgram_db_dest: "{{ awgram_data_dir }}/awgram.db"
 awgram_db_mode: "0600"
 
-# Таймаут скачивания релиза (сеть может быть медленной).
-awgram_download_timeout_sec: 60
+# Флаг для Molecule: установщик и сервис не запускаются (нет реального
+# токена/сети). В production — false.
+awgram_skip_service: false
