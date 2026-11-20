@@ -1,0 +1,43 @@
+---
+# Подготовка контейнера: dummy-интерфейсы awg0 (10.13.1.1/24) и awg1,
+# локальная запись в /etc/hosts для проверки ответа dnsmasq без сети.
+- name: Подготовка
+  hosts: all
+  tasks:
+    - name: Обновить кэш apt
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 600
+
+    - name: Установить iproute2 и dnsutils (dig)
+      ansible.builtin.package:
+        name:
+          - iproute2
+          - dnsutils
+        state: present
+
+    - name: Создать dummy-интерфейсы awg0 и awg1
+      ansible.builtin.command:
+        cmd: ip link add {{ item }} type dummy
+        creates: "/sys/class/net/{{ item }}"
+      loop:
+        - awg0
+        - awg1
+
+    - name: Поднять dummy-интерфейсы
+      ansible.builtin.command:
+        cmd: ip link set {{ item }} up
+      loop:
+        - awg0
+        - awg1
+      # Обоснование: up на поднятом линке идемпотентен.
+      changed_when: false
+
+    - name: Внутренний адрес awg0 (как в production)
+      ansible.builtin.command:
+        cmd: ip addr add 10.13.1.1/24 dev awg0
+      register: dnsmasq_awg0_addr
+      changed_when: dnsmasq_awg0_addr.rc == 0
+      failed_when: >-
+        dnsmasq_awg0_addr.rc != 0
+        and 'File exists' not in dnsmasq_awg0_addr.stderr

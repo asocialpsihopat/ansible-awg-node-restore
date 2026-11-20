@@ -8,5 +8,6 @@
     - role: awg_client
     - role: warp
     - role: routing
+    - role: dnsmasq
     - role: healthcheck
     - role: awgram

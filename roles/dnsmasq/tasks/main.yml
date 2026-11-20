@@ -1,0 +1,100 @@
+---
+# Роль dnsmasq — DNS для VPN-клиентов (раздел 3.7 ТЗ).
+# Воспроизводит конфигурацию старого сервера; DNS клиентов не меняется.
+
+- name: Assert — параметры DNS валидны и заданы
+  ansible.builtin.assert:
+    that:
+      - dnsmasq_listen_address is match('^([0-9]{1,3}\.){3}[0-9]{1,3}$')
+      - dnsmasq_add_subnet is match('^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$')
+      - dnsmasq_upstream_servers | length > 0
+      - dnsmasq_upstream_interface | length > 0
+    fail_msg: >-
+      Некорректные параметры dnsmasq: listen-address должен быть IPv4,
+      add-subnet — IPv4/префикс, список апстримов непуст. add-subnet
+      задаётся вручную вместе с IP awg1 (не вычисляется из endpoint).
+
+- name: Установить dnsmasq
+  ansible.builtin.package:
+    name: "{{ dnsmasq_package }}"
+    state: present
+
+- name: Развернуть /etc/dnsmasq.conf (6 директив, без drop-in каталогов)
+  ansible.builtin.template:
+    src: dnsmasq.conf.j2
+    dest: "{{ dnsmasq_conf_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Перезапустить dnsmasq
+
+- name: Проверить синтаксис конфигурации dnsmasq
+  ansible.builtin.command:
+    cmd: dnsmasq --test
+  register: dnsmasq_config_test
+  changed_when: false
+  # Обоснование: dnsmasq --test — штатная проверка конфигурации, модуля нет.
+
+- name: Включить и запустить dnsmasq
+  ansible.builtin.systemd:
+    name: "{{ dnsmasq_service }}"
+    enabled: true
+    state: started
+
+# --- Firewall: 53 только на awg0 ---
+
+- name: Прочитать правила ufw (только чтение)
+  ansible.builtin.command:
+    cmd: ufw status
+  register: dnsmasq_ufw_status
+  changed_when: false
+  failed_when: dnsmasq_ufw_status.rc not in [0, 1]
+  when: dnsmasq_ufw_enabled | bool and not ansible_check_mode
+  # rc=1 у ufw — «firewall не активен»; правила всё равно можно добавлять.
+
+- name: Разрешить DNS на awg0 (ufw, 53/udp и 53/tcp)
+  ansible.builtin.command:
+    cmd: >-
+      ufw allow in on {{ dnsmasq_awg0_dev }} to any port 53 proto {{ item }}
+  register: dnsmasq_ufw_rule
+  changed_when: dnsmasq_ufw_rule.rc == 0
+  loop:
+    - udp
+    - tcp
+  when:
+    - dnsmasq_ufw_enabled | bool
+    - not ansible_check_mode
+    - ("53/" ~ item) not in dnsmasq_ufw_status.stdout
+  # Обоснование command: ufw не входит в ansible-core, community.general
+  # в зависимостях проекта нет; предварительная проверка ufw status делает
+  # вызов идемпотентным (меняем состояние только при отсутствии правила).
+
+# --- Проверка фактического сокета (только при существующем awg0) ---
+
+- name: Проверить наличие интерфейса awg0
+  ansible.builtin.stat:
+    path: "/sys/class/net/{{ dnsmasq_awg0_dev }}"
+  register: dnsmasq_awg0_link
+  when: not ansible_check_mode
+
+- name: Прочитать слушающие UDP-сокеты
+  ansible.builtin.command:
+    cmd: ss -lunp
+  register: dnsmasq_sockets
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - dnsmasq_awg0_link.stat.exists | default(false)
+
+- name: Assert — dnsmasq слушает только адрес awg0 (порт 53)
+  ansible.builtin.assert:
+    that:
+      - (dnsmasq_listen_address ~ ':53') in dnsmasq_sockets.stdout
+      - "'0.0.0.0:53' not in dnsmasq_sockets.stdout"
+      - "'[::]:53' not in dnsmasq_sockets.stdout"
+    fail_msg: >-
+      dnsmasq слушает не только {{ dnsmasq_listen_address }}:53. Открытый на
+      0.0.0.0 резолвер недопустим (проверьте listen-address/bind-dynamic).
+  when:
+    - not ansible_check_mode
+    - dnsmasq_awg0_link.stat.exists | default(false)

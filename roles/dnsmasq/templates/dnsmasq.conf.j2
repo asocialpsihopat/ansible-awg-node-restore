@@ -1,0 +1,23 @@
+# /etc/dnsmasq.conf — DNS-форвардер для VPN-клиентов (роль dnsmasq).
+# Воспроизводит конфигурацию старого сервера; ручные правки перезаписываются.
+#
+# no-resolv: не читать /etc/resolv.conf (иначе системный резолвер может
+# подсунуть другой апстрим).
+no-resolv
+
+# Запросы к апстримам идут через интерфейс awg1 (синтаксис server=IP@iface,
+# dnsmasq >= 2.86; в Debian 13 — 2.91).
+{% for server in dnsmasq_upstream_servers %}
+server={{ server }}@{{ dnsmasq_upstream_interface }}
+{% endfor %}
+
+# Слушать только внутренний адрес awg0 — не 0.0.0.0 (иначе DNS-форвардер
+# станет открытым резолвером на внешнем интерфейсе).
+listen-address={{ dnsmasq_listen_address }}
+# bind-dynamic: старт раньше awg0 допустим — сокет откроется при появлении
+# адреса (порядок ролей: dnsmasq после amneziawg/routing).
+bind-dynamic
+
+# EDNS Client Subnet: значение из конфигурации старого сервера (внешний IP
+# выходного узла). Задаётся явно в defaults вместе с IP awg1.
+add-subnet={{ dnsmasq_add_subnet }}
