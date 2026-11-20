@@ -2,7 +2,7 @@
 # common.sh — общая библиотека скриптов health-check.
 #
 # Контракт вывода (NF-03/NF-07):
-#   STATUS=ok|fail component=<warp|awg1> detail=... key=value...
+#   STATUS=ok|fail|degraded|skip component=<warp|awg1|bgp> detail=... key=value...
 # Каждая строка пишется одновременно в stdout, journald (systemd-cat),
 # syslog (logger) и файл (LOG_FILE, ротация через logrotate).
 # Опционально — Prometheus textfile (PROM_ENABLED=1).
@@ -46,14 +46,37 @@ hc_counter_write() {
 }
 
 hc_prom_write() {
-    # hc_prom_write <component> <0|1> — атомарная запись textfile.
+    # hc_prom_write <component> <0|1> — MERGE в общий textfile.
+    # Раньше файл перезаписывался целиком, и компоненты затирали друг друга
+    # (warp и awg1 запускаются разными таймерами). Теперь строка компонента
+    # заменяется, остальные сохраняются; запись атомарная (tmp + mv) под
+    # flock, чтобы параллельные запуски не теряли данные.
     if [ "${PROM_ENABLED:-0}" != "1" ]; then
         return 0
     fi
-    local tmp="$PROM_PATH.tmp"
+    local component="$1" value="$2"
+    local tmp="${PROM_PATH}.tmp.$$"
+    local lock="${PROM_PATH}.lock"
+
     {
-        echo "# HELP awg_component_alive Живость компонента health-check"
-        echo "# TYPE awg_component_alive gauge"
-        echo "awg_component_alive{component=\"$1\"} $2"
-    } > "$tmp" && mv "$tmp" "$PROM_PATH"
+        # flock входит в util-linux (Debian); без него — без блокировки.
+        if command -v flock >/dev/null 2>&1; then
+            flock 9
+        fi
+        {
+            echo "# HELP awg_component_alive Живость компонента health-check (1 = жив)"
+            echo "# TYPE awg_component_alive gauge"
+            if [ -r "$PROM_PATH" ]; then
+                # Сохранить строки других компонентов, убрать устаревшие
+                # HELP/TYPE (переиздаются выше) и прежнюю строку этого компонента.
+                grep -vF \
+                    -e '# HELP awg_component_alive' \
+                    -e '# TYPE awg_component_alive' \
+                    -e "awg_component_alive{component=\"${component}\"}" \
+                    "$PROM_PATH" || true
+            fi
+            echo "awg_component_alive{component=\"${component}\"} ${value}"
+        } > "$tmp"
+        mv "$tmp" "$PROM_PATH"
+    } 9>"$lock"
 }

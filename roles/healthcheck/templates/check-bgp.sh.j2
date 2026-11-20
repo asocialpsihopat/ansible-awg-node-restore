@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# check-bgp.sh — наблюдаемость BGP-сессии antifilter.network (WR-02).
+#
+# ВАЖНО: этот скрипт НИКОГДА не рестартует BIRD. По решению пользователя
+# сессия восстанавливается встроенным reconnect BIRD, а действия при
+# длительной деградации — ручные. Задача скрипта — машиночитаемый статус
+# для journald/Prometheus/алертов (NF-03/NF-07).
+#
+# Контракт: exit 0 — сессия Established и таблица РФ-префиксов наполнена;
+# exit 1 — проблема (STATUS=degraded). При выключенном фиде — STATUS=skip, 0.
+#
+# STATE берётся из `birdc show protocols <proto>`: ищем строку протокола и
+# признак Established; иначе фиксируем фактическое состояние (start/connect/
+# Idle/...). ROUTES — число маршрутов в таблице, которую наполняет BIRD
+# (`kernel table` из bird.conf).
+
+set -u
+HC_ENV="${HC_ENV:-/etc/default/awg-health}"
+# shellcheck source=/etc/default/awg-health
+[ -r "$HC_ENV" ] && . "$HC_ENV"
+
+LOG_FILE="${LOG_FILE:-{{ healthcheck_bgp_log }}}"
+HC_PRI=info
+. "{{ healthcheck_lib_dir }}/common.sh"
+
+load_config
+[ "$(id -u)" -eq 0 ] || { hc_log fail bgp detail="требуется root"; exit 1; }
+
+if [ "${BGP_ENABLED:-1}" != "1" ]; then
+    hc_log skip bgp detail=disabled
+    exit 0
+fi
+
+bgp_state() {
+    # Печатает состояние протокола: established | <state> | unavailable.
+    local out line state
+    out=$("$BIRDC_BIN" show protocols "$BGP_PROTOCOL" 2>/dev/null) || {
+        echo unavailable
+        return 0
+    }
+    line=$(printf '%s\n' "$out" | awk -v p="$BGP_PROTOCOL" '$1 == p {print; exit}')
+    if [ -z "$line" ]; then
+        echo missing
+        return 0
+    fi
+    case "$line" in
+        *Established*) echo established ; return 0 ;;
+    esac
+    # Последнее поле строки — текущее состояние (start/connect/Idle/...).
+    state=$(printf '%s\n' "$line" | awk '{print $NF}')
+    echo "${state:-unknown}"
+}
+
+route_count() {
+    # Таблица может ещё не существовать (rc 2, пустой вывод) — это 0 маршрутов.
+    ip -4 route show table "${BGP_TABLE:-10003}" 2>/dev/null | wc -l | tr -d ' '
+}
+
+state=$(bgp_state)
+routes=$(route_count)
+min_routes="${BGP_MIN_ROUTES:-1}"
+
+if [ "$state" = "established" ] && [ "$routes" -ge "$min_routes" ]; then
+    hc_prom_write bgp 1
+    hc_log ok bgp state="$state" routes="$routes"
+    exit 0
+fi
+
+# Деградация: exit 1 для алертов. BIRD не трогаем.
+HC_PRI=warning
+hc_prom_write bgp 0
+hc_log degraded bgp state="$state" routes="$routes" min_routes="$min_routes"
+exit 1

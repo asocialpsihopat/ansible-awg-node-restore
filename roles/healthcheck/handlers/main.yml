@@ -13,4 +13,5 @@
   loop:
     - awg-watchdog-warp.timer
     - awg-watchdog-awg1.timer
+    - awg-watchdog-bgp.timer
   listen: Перезапустить таймеры health-check

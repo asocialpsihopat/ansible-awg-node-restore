@@ -1,7 +1,7 @@
 ---
 # Подготовка контейнера healthcheck:
-# 1) dummy-интерфейсы awg1/warp (имитация туннелей);
-# 2) shim'ы ping и systemctl, управляемые тестами (TST-03: «подмена ping»).
+# 1) dummy-интерфейсы awg1/warp (имитация туннелей) и фикстура BGP-таблицы;
+# 2) shim'ы ping, systemctl, awg, birdc, управляемые тестами (TST-03).
 - name: Подготовка
   hosts: all
   tasks:
@@ -10,7 +10,7 @@
         update_cache: true
         cache_valid_time: 600
 
-    - name: Установить iproute2 (dummy-интерфейсы)
+    - name: Установить iproute2 (dummy-интерфейсы, таблицы маршрутов)
       ansible.builtin.package:
         name: iproute2
         state: present
@@ -31,6 +31,20 @@
         - warp
       # Обоснование: установка up идемпотентна, changed=True от ansible лжив.
       changed_when: false
+
+    - name: Фикстура наполненной таблицы BGP-фида (2 префикса)
+      ansible.builtin.command:
+        cmd: ip route replace {{ item }} dev warp table 10003
+      loop:
+        - 5.255.255.242/32
+        - 77.88.8.8/32
+      changed_when: true
+
+    - name: Режим BGP по умолчанию (established)
+      ansible.builtin.copy:
+        dest: /tmp/fake-bgp-mode
+        content: "established\n"
+        mode: "0644"
 
     - name: Каталог тестовых shim'ов
       ansible.builtin.file:
@@ -56,16 +70,46 @@
         mode: "0755"
         content: |
           #!/bin/sh
-          # Тестовый shim: логирует вызовы; "show" отдаёт handshake по режиму
-          # /tmp/fake-wg-mode (fresh|stale) — имитация живого/мертвого туннеля.
+          # Тестовый shim: журналирует вызовы и завершается успешно.
           echo "$@" >> /tmp/fake-systemctl.calls
+          exit 0
+
+    - name: Развернуть shim awg (latest-handshakes по /tmp/fake-wg-mode)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/awg
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Тестовый shim: fresh/stale/empty имитируют рукопожатия пиров.
+          echo "$@" >> /tmp/fake-awg.calls
           case "$1" in
-            restart|start|stop) exit 0 ;;
             show)
-              if [ "$(cat /tmp/fake-wg-mode 2>/dev/null || echo fresh)" = fresh ]; then
-                echo "latest-handshake: $(date +%s)"
-              else
-                echo "latest-handshake: 1000000000"
-              fi ;;
+              case "$(cat /tmp/fake-wg-mode 2>/dev/null || echo fresh)" in
+                fresh) echo "peer-key-1 $(date +%s)" ;;
+                stale) echo "peer-key-1 1000000000" ;;
+                empty) : ;;
+              esac ;;
+            *) exit 0 ;;
+          esac
+
+    - name: Развернуть shim birdc (Established/Idle по /tmp/fake-bgp-mode)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/birdc
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Тестовый shim: журналирует вызовы (рестартов BIRD быть не должно).
+          echo "$@" >> /tmp/fake-birdc.calls
+          case "$1 $2" in
+            "show protocols")
+              case "$(cat /tmp/fake-bgp-mode 2>/dev/null || echo established)" in
+                established)
+                  echo "BIRD 2.16 ready."
+                  echo "antifilter BGP --- up 2026-01-01 Established" ;;
+                idle)
+                  echo "BIRD 2.16 ready."
+                  echo "antifilter BGP --- start 2026-01-01 Idle" ;;
+                unavailable) exit 1 ;;
+              esac ;;
             *) exit 0 ;;
           esac

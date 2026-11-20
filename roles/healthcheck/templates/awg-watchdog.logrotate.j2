@@ -1,5 +1,5 @@
 # Ротация логов health-check (NF-03). Управляется ролью healthcheck.
-{{ awg_health_log_dir }}/{{ warp_watchdog_log }} {{ awg_health_log_dir }}/{{ awg1_watchdog_log }} {
+{{ awg_health_log_dir }}/{{ warp_watchdog_log }} {{ awg_health_log_dir }}/{{ awg1_watchdog_log }} {{ healthcheck_bgp_log }} {
     daily
     rotate {{ awg_health_logrotate_days }}
     missingok

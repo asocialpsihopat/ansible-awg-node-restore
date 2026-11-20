@@ -1,0 +1,12 @@
+[Unit]
+Description=Периодическая проверка BGP-фида antifilter (каждые {{ (healthcheck_bgp_interval_sec / 60) | round(1) }} мин)
+
+[Timer]
+OnBootSec={{ (healthcheck_bgp_interval_sec / 2) | int }}s
+OnUnitActiveSec={{ healthcheck_bgp_interval_sec }}s
+RandomizedDelaySec={{ healthcheck_bgp_random_delay_sec }}s
+AccuracySec=15s
+Unit=awg-watchdog-bgp.service
+
+[Install]
+WantedBy=timers.target

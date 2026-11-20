@@ -13,6 +13,8 @@
       ansible.builtin.set_fact:
         healthcheck_ping_bin: /usr/local/testbin/ping
         healthcheck_systemctl_bin: /usr/local/testbin/systemctl
+        healthcheck_awg_bin: /usr/local/testbin/awg
+        healthcheck_birdc_bin: /usr/local/testbin/birdc
         awg_health_prom_enabled: true
   roles:
     - role: routing

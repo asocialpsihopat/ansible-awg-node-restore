@@ -1,5 +1,6 @@
 ---
-# Роль healthcheck — watchdog'и WARP и awg1 (ТЗ 3.5, HC-W1..HC-A5).
+# Роль healthcheck — watchdog'и WARP и awg1 (ТЗ 3.5, HC-W1..HC-A5) и
+# наблюдаемость BGP-сессии antifilter (WR-02).
 # Общие принципы: systemd timers + oneshot-скрипты; машиночитаемый статус
 # (exit 0/1 + STATUS=... в stdout, journald и файл с logrotate); готовность
 # к Prometheus textfile collector без переписывания логики (NF-07).
@@ -11,7 +12,8 @@ healthcheck_config_path: /etc/default/awg-health
 healthcheck_state_dir: "{{ awg_health_dir }}"
 
 # Скрипт переключения маршрутов (роль routing; вызывается немедленно
-# при смене живости WARP — RT-02/RT-04).
+# при смене живости WARP — RT-02/RT-04). Его exit code проверяется:
+# молчаливое «переключение не удалось» недопустимо.
 healthcheck_routing_script: "{{ routing_script_path | default('/usr/local/bin/awg-routing.sh') }}"
 
 # Сервисы. ПРИМЕЧАНИЕ: ТЗ HC-W3 упоминает awg-quick@warp, а acceptance-критерий
@@ -21,7 +23,28 @@ healthcheck_routing_script: "{{ routing_script_path | default('/usr/local/bin/aw
 
 # Внутренний IP AWG1 — awg1_internal_ip в group_vars (общая для ролей).
 
-# Флаги для тестовых окружений (Molecule подменяет ping и systemctl).
+# Бинарь amneziawg для HC-A2: `awg show <iface> latest-handshakes`.
+# Вынесен в конфиг ради тестируемости (Molecule подменяет shim'ом).
+healthcheck_awg_bin: /usr/bin/awg
+
+# --- Наблюдаемость BGP (WR-02) ---
+# По решению пользователя BIRD НЕ рестартуется автоматически: сессия
+# восстанавливается встроенным reconnect, действия — ручные. Скрипт только
+# сообщает состояние (STATUS=ok|degraded) и наполнение таблицы РФ-префиксов.
+healthcheck_bgp_enabled: "{{ warp_bird_feed_enabled | default(true) | bool }}"
+healthcheck_bgp_interval_sec: 300
+healthcheck_bgp_random_delay_sec: 30
+healthcheck_birdc_bin: /usr/bin/birdc
+healthcheck_bgp_protocol: antifilter
+# Таблица, которую наполняет BIRD (роль warp; kernel table в bird.conf).
+healthcheck_bgp_table: "{{ routing_table_rf | default(10003) }}"
+# Порог «фид наполнен»: пустая/почти пустая таблица при Established означает,
+# что фильтр/сессия работают неправильно. Реальный фид — десятки тысяч
+# префиксов; 1000 отсекает «технически Established, но пусто».
+healthcheck_bgp_min_routes: 1000
+healthcheck_bgp_log: "{{ awg_health_log_dir }}/awg-watchdog-bgp.log"
+
+# Флаги для тестовых окружений (Molecule подменяет ping/systemctl/awg/birdc).
 # В production остаются системными бинарями.
 healthcheck_ping_bin: /bin/ping
 healthcheck_systemctl_bin: /usr/bin/systemctl

@@ -75,6 +75,15 @@
     mode: "0755"
   notify: Перезапустить таймеры health-check
 
+- name: Развернуть check-bgp.sh (наблюдаемость BGP без рестартов BIRD)
+  ansible.builtin.template:
+    src: check-bgp.sh.j2
+    dest: "{{ healthcheck_bin_dir }}/check-bgp.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Перезапустить таймеры health-check
+
 - name: Развернуть systemd-юниты watchdog'ей
   ansible.builtin.template:
     src: "{{ item.src }}"
@@ -91,6 +100,10 @@
       dest: awg-watchdog-awg1.service
     - src: awg-watchdog-awg1.timer.j2
       dest: awg-watchdog-awg1.timer
+    - src: awg-watchdog-bgp.service.j2
+      dest: awg-watchdog-bgp.service
+    - src: awg-watchdog-bgp.timer.j2
+      dest: awg-watchdog-bgp.timer
   notify: Перезапустить таймеры health-check
 
 - name: Развернуть logrotate для логов watchdog'ей
@@ -113,3 +126,4 @@
   loop:
     - awg-watchdog-warp.timer
     - awg-watchdog-awg1.timer
+    - awg-watchdog-bgp.timer

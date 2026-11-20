@@ -11,6 +11,9 @@
 # HC-W5: после <WARP_MAX_CONSECUTIVE_RESTARTS> подряд рестарты
 # приостанавливаются на WARP_RESTART_COOLDOWN_SEC, fallback сохраняется,
 # проверки продолжаются.
+#
+# Exit code routing-скрипта ПРОВЕРЯЕТСЯ: если переключение не удалось,
+# это отдельный STATUS=fail (action=routing-failed), а не тишина.
 
 set -u
 HC_ENV="${HC_ENV:-/etc/default/awg-health}"
@@ -32,15 +35,27 @@ try_restart() {
     "$SCTL_BIN" restart "$WARP_SERVICE" >/dev/null 2>&1
 }
 
+# Переключение РФ-трафика. Возвращает rc скрипта: 0 — режим применён.
+switch_routing() {
+    local mode="$1" rc
+    "$ROUTING_SCRIPT" "$mode" >/dev/null 2>&1
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        hc_log fail warp detail=routing-failed mode="$mode" rc="$rc"
+        return 1
+    fi
+    return 0
+}
+
 on_fail() {
     # Счётчик подряд неудач; timestamp последней попытки рестарта.
-    local fails ts now cooldown_until
+    local fails ts now cooldown_until routing_rc=0
     fails=$(( $(hc_counter_read warp-fails) + 1 ))
     hc_counter_write warp-fails "$fails"
     now=$(date +%s)
 
     # HC-W3: немедленный fallback РФ-трафика — до рестарта сервиса.
-    "$ROUTING_SCRIPT" fallback >/dev/null 2>&1
+    switch_routing fallback || routing_rc=1
     hc_prom_write warp 0
 
     # HC-W5: пауза рестартов после N подряд.
@@ -71,9 +86,17 @@ on_fail() {
 
     if try_restart; then
         printf '%s\n' "$now" > "$STATE_DIR/warp-last-restart-ts"
-        hc_log fail warp detail=warp-down fails="$fails" action=restarted fallback=active
+        if [ "$routing_rc" -eq 0 ]; then
+            hc_log fail warp detail=warp-down fails="$fails" action=restarted fallback=active
+        else
+            hc_log fail warp detail=warp-down fails="$fails" action=restarted fallback=failed
+        fi
     else
-        hc_log fail warp detail=warp-down fails="$fails" action=restart-failed fallback=active
+        if [ "$routing_rc" -eq 0 ]; then
+            hc_log fail warp detail=warp-down fails="$fails" action=restart-failed fallback=active
+        else
+            hc_log fail warp detail=warp-down fails="$fails" action=restart-failed fallback=failed
+        fi
     fi
     exit 1
 }
@@ -81,9 +104,14 @@ on_fail() {
 on_ok() {
     hc_counter_write warp-fails 0
     rm -f "$STATE_DIR/warp-cooldown-ts"
-    # HC-W4: немедленный возврат РФ-трафика на WARP (скрипт идемпотентен).
-    "$ROUTING_SCRIPT" warp >/dev/null 2>&1
+    # HC-W4: немедленный возврат РФ-трафика на WARP. Если вернуть не удалось,
+    # это проблема: РФ-трафик остаётся на awg1 (безопасно, но не штатно),
+    # поэтому exit 1 — для алертов. Следующий запуск повторит переключение.
     hc_prom_write warp 1
+    if ! switch_routing warp; then
+        hc_log fail warp detail=warp-alive action=routing-restore-failed
+        exit 1
+    fi
     hc_log ok warp detail=warp-alive
     exit 0
 }

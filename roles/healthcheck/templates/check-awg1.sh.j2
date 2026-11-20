@@ -29,12 +29,12 @@ run_ping() {
 }
 
 handshake_fresh() {
-    # latest-handshakes: "<публичный ключ> <unix-ts>"; свежесть = теперь - ts
-    # меньше порога. Отсутствие вывода (интерфейс не существует) = не свежий.
+    # HC-A2: `awg show <iface> latest-handshakes` печатает строки
+    # "<публичный ключ>\t<unix-ts>". Берём самый свежий handshake среди пиров;
+    # отсутствие вывода (интерфейса нет / нет пиров) = не свежий.
     local out ts now
-    out=$("$SCTL_BIN" show "$AWG1_IFACE" 2>/dev/null | awk '/latest-handshake/ {print $2}')
-    # wg show печатает русскую локализацию? Нет: wg всегда англ.
-    # AWG (amneziawg) использует тот же формат вывода.
+    out=$("$AWG_BIN" show "$AWG1_IFACE" latest-handshakes 2>/dev/null \
+        | awk '{print $2}' | sort -n | tail -n 1)
     [ -n "$out" ] || return 1
     now=$(date +%s)
     ts=$(date -d "@$out" +%s 2>/dev/null) || return 1

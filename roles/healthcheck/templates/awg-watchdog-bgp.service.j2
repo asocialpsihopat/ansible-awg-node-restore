@@ -1,0 +1,13 @@
+[Unit]
+Description=Watchdog BGP-фида antifilter: наблюдаемость сессии и таблицы РФ-префиксов
+# Только чтение состояния: скрипт никогда не рестартует BIRD.
+After=network-online.target {{ warp_bird_service | default('bird') }}.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ healthcheck_bin_dir }}/check-bgp.sh
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target
