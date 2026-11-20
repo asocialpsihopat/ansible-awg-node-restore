@@ -1,38 +1,78 @@
 ---
 # Роль amneziawg — сервер awg0 (ТЗ 3.1, AWG-01..AWG-06, DoD A.1).
-# Установка через установщик bivlked, восстановление из бэкапа пользователя
-# и ОБЯЗАТЕЛЬНАЯ побайтовая верификация параметров обфускации (AWG-05).
+# Установка через установщик bivlked (версия зафиксирована), восстановление
+# awg0 из бэкапа пользователя и ОБЯЗАТЕЛЬНАЯ побайтовая верификация
+# параметров обфускации (AWG-05, критический инвариант AGENTS.md).
 
-# Пути (серверные).
+# --- Пиннинг установщика bivlked (AWG-02) ---
+# latest не используется: установщик меняет шаги/ребуты, поэтому версия,
+# sha256 и minisign-ключ фиксируются. Обновление — правка трёх значений
+# ниже + tests/test_pinning.py + повторный acceptance.
+amneziawg_installer_repo: bivlked/amneziawg-installer
+amneziawg_installer_version: v6.3.5
+amneziawg_installer_use_latest: false
+amneziawg_installer_asset: install_amneziawg.sh
+amneziawg_installer_sha256: ee4b243fa231f9b16887471c530c79a75c0e2cf71b63cbdf9e912ab43a973a0e  # pragma: allowlist secret (публичный sha256 релиза)
+# minisign-ключ проекта (KEYS.txt релиза; не меняется между версиями).
+amneziawg_minisign_pubkey: RWQXfpABHIpZPttqrwYrQNHRTk/iLIz4cVh9KkRwAElHP+CoW/NPEysN  # pragma: allowlist secret (публичный ключ)
+amneziawg_installer_local_path: "{{ amneziawg_dir }}/{{ amneziawg_installer_asset }}"
+# URL собирается из версии; latest — только осознанно (use_latest: true).
+amneziawg_installer_release_path: >-
+  {{ 'latest/download' if amneziawg_installer_use_latest | bool
+  else 'download/' ~ amneziawg_installer_version }}
+amneziawg_installer_url: >-
+  https://github.com/{{ amneziawg_installer_repo }}/releases/{{
+  amneziawg_installer_release_path }}/{{ amneziawg_installer_asset }}
+# Контрольная сумма обязательна при пиннинге; при use_latest её взять неоткуда.
+amneziawg_installer_checksum: >-
+  {{ ('sha256:' ~ amneziawg_installer_sha256)
+  if not amneziawg_installer_use_latest | bool else omit }}
+
+# --- Пути установщика bivlked v6.x (заданы upstream) ---
+# /root/awg — рабочий каталог установщика: awgsetup_cfg.init, setup_state,
+# manage_amneziawg.sh, лог установки, резервные копии.
+amneziawg_dir: /root/awg
 amneziawg_conf_path: /etc/amnezia/amneziawg/awg0.conf
 amneziawg_binary_path: /usr/bin/awg
-amneziawg_manage_script: /usr/local/bin/manage_amneziawg.sh
-amneziawg_restore_marker: /var/lib/amneziawg/restore-verified.done
-amneziawg_expected_conf_dir: /tmp/awg-expected
+amneziawg_manage_script: "{{ amneziawg_dir }}/manage_amneziawg.sh"
+amneziawg_install_log: "{{ amneziawg_dir }}/install_amneziawg.log"
+# Resume-состояние установщика: 2 и 3 означают «нужна перезагрузка».
+amneziawg_setup_state: "{{ amneziawg_dir }}/setup_state"
+amneziawg_service: awg-quick@awg0
 
-# Бэкап пользователя (симлинк в files/, см. files/README.md).
+# --- Провижининг с оркестрацией перезагрузок (AWG-03) ---
+# Скрипт (static files/awg-provision.sh) запускает установщик и возвращает
+# 0 — готово, 10 — нужна перезагрузка, 1 — ошибка. Перезагрузку выполняет
+# Ansible (ansible.builtin.reboot): установщик с --yes перезагружает хост сам
+# и обрывает SSH-сессию, поэтому его `reboot` подменяется шимом.
+amneziawg_provision_dir: /usr/local/lib/awg-provision
+amneziawg_provision_script: "{{ amneziawg_provision_dir }}/awg-provision.sh"
+amneziawg_provision_env: /etc/default/awg-provision
+amneziawg_reboot_shim_dir: "{{ amneziawg_provision_dir }}/no-reboot"
+amneziawg_provision_log: /var/log/awg-provision.log
+amneziawg_install_flags: "--yes"
+
+# AWG-03: не более двух перезагрузок установщика (состояния 2 и 3).
+amneziawg_max_reboots: 2
+amneziawg_reboot_timeout: 1800
+
+# --- Восстановление обфускации из бэкапа (AWG-04) ---
+# Бэкап пользователя: симлинк files/awg-backup.tar.gz → ~/secrets/ansible-vpn/.
+amneziawg_restore_backup: true
 amneziawg_backup_src: "{{ playbook_dir }}/files/awg-backup.tar.gz"
-amneziawg_backup_remote: /tmp/awg-backup.tar.gz
+# Копия на сервере: не в /tmp (содержит приватный ключ сервера).
+amneziawg_backup_remote: "{{ amneziawg_dir }}/awg-backup.tar.gz"
+amneziawg_restore_marker: /var/lib/amneziawg/restore-verified.done
+amneziawg_expected_conf_dir: "{{ amneziawg_dir }}/expected"
 
-# Пакеты AWG-01. linux-headers-amd64 — мета-пакет ядра для DKMS-модуля AmneziaWG.
+# --- Пакеты AWG-01 ---
+# linux-headers-amd64 — мета-пакет ядра для DKMS-модуля AmneziaWG;
+# minisign — проверка подписи установщика; остальное — инструменты установщика.
 amneziawg_packages:
   - curl
   - wget
   - dkms
   - linux-headers-amd64
   - ufw
-  - wireguard-tools
-
-# Установщик bivlked (AWG-02): releases/latest/download — не привязываемся
-# к версии (ТЗ п.1). Имя ассета установщика — переменная, т.к. у проекта
-# bivlked она может меняться; проверьте актуальную на странице релизов.
-amneziawg_installer_asset: install.sh
-
-# AWG-03: до двух перезагрузок установщика. Признак «нужна перезагрузка»
-# определяется по выводу установщика (регекс переопределяем при смене текста).
-amneziawg_max_reboots: 2
-amneziawg_reboot_timeout: 900
-amneziawg_reboot_required_regex: '(?i)(необходима|требуется)\s+перезагрузка|please\s+reboot|requires?\s+a?\s*reboot'
-
-# Сервис awg0.
-amneziawg_service: awg-quick@awg0
+  - minisign
+  - python3

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Перехват `reboot` для установщика bivlked (см. files/awg-provision.sh).
+# Перезагрузкой управляет Ansible (ansible.builtin.reboot, AWG-03): установщик
+# должен лишь зафиксировать её требование в /root/awg/setup_state и выйти.
+# Возвращаем 0, чтобы установщик прошёл штатную ветку «перезагрузка
+# инициирована» (request_reboot → exit 1) и не считал команду сбойной.
+echo "STATUS=ok component=awg-provision detail=reboot-suppressed" >&2
+exit 0

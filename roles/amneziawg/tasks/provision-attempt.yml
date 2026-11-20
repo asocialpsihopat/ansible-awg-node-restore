@@ -1,0 +1,32 @@
+---
+# Одна попытка установки (AWG-02/AWG-03): запуск провижининга и, если
+# установщик этого требует, перезагрузка силами Ansible.
+# Вызывается циклом из main.yml; после успеха остальные попытки пропускаются.
+
+- name: "Запустить awg-provision.sh (попытка {{ amneziawg_attempt | int + 1 }})"
+  ansible.builtin.command:
+    cmd: "{{ amneziawg_provision_script }} run"
+  register: amneziawg_provision_run
+  changed_when: amneziawg_provision_run.rc == 0
+  # Контракт скрипта: 0 — готово, 10 — нужна перезагрузка, 1 — ошибка.
+  # failed_when сужен до реальных ошибок, а не «подавлен» целиком.
+  failed_when: amneziawg_provision_run.rc not in [0, 10]
+  when: not amneziawg_install_finished | bool
+  # Обоснование command: скрипт управляет внешним установщиком (state machine
+  # AWG-03), идиоматичного модуля нет; идемпотентность обеспечивает сам скрипт.
+
+- name: Перезагрузить хост по требованию установщика (AWG-03)
+  ansible.builtin.reboot:
+    reboot_timeout: "{{ amneziawg_reboot_timeout }}"
+    msg: "AWG-03: перезагрузка по требованию установщика bivlked"
+  when:
+    - not amneziawg_install_finished | bool
+    - amneziawg_provision_run.rc | default(0) == 10
+    - amneziawg_attempt | int < amneziawg_max_reboots
+
+- name: Зафиксировать завершение установки
+  ansible.builtin.set_fact:
+    amneziawg_install_finished: true
+  when:
+    - not amneziawg_install_finished | bool
+    - amneziawg_provision_run.rc | default(0) == 0

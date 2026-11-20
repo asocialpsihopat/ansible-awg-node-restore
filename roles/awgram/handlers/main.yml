@@ -1,6 +1,0 @@
----
-- name: Перезапустить awgram
-  ansible.builtin.systemd:
-    name: "{{ awgram_service }}"
-    state: restarted
-  when: not awgram_skip_service | bool

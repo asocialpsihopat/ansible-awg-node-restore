@@ -4,14 +4,13 @@
 
 # --- Сетевые идентификаторы ---
 # Имена интерфейсов соответствуют ТЗ: awg0 (сервер), awg1 (клиентский туннель), warp (WARP).
-awg_server_interface: awg0
 awg_client_interface: awg1
 warp_interface: warp
 
-# --- Установщик bivlked (AWG-02) ---
-# releases/latest/download — не привязываемся к конкретной версии (ТЗ, п. 1).
-bivlked_release_url: >-
-  https://github.com/bivlked/bivlked/releases/latest/download
+# Пиннинг внешних установщиков/бинарников живёт в defaults соответствующих
+# ролей (amneziawg: установщик bivlked; warp: wgcf; awgram: install.sh),
+# а versions проверяются tests/test_pinning.py. Общей «ссылки на latest» нет:
+# обновление версии — осознанная правка defaults + повторный acceptance.
 
 # --- Верификация обфускации (AWG-05, критический инвариант) ---
 # Эталонные параметры обфускации awg0. ЗАПОЛНЯЮТСЯ в vault.yml (или из бэкапа
@@ -64,10 +63,8 @@ awg1_watchdog_log: awg-watchdog-awg1.log
 awg_health_logrotate_days: 14
 
 # --- Routing (раздел 3.4 ТЗ) ---
-# Номера таблиц маршрутизации: избегаем конфликтов с системными
-# (0 — local, 253 — default, 254 — main, 255 — unspec).
-routing_table_warp: 100
-routing_table_awg1: 101
+# Номера таблиц и приоритеты ip rule — в roles/routing/defaults/main.yml
+# (единственный владелец policy-routing; дублировать значения здесь нельзя).
 
 # --- Маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04) ---
 # Пользовательские (инвентарные) переменные ТЗ; внутренние значения роли —
@@ -91,7 +88,6 @@ awg1_watchdog_service: awg-quick@awg1
 # Роль healthcheck fail'ится, если она не задана (assert).
 
 # --- awgram (раздел 3.6 ТЗ) ---
+# Пути и версия заданы в roles/awgram/defaults (пиннинг install.sh v0.13.4);
+# здесь — только то, что может отличаться на конкретном хосте.
 awgram_data_dir: /var/lib/awgram
-awgram_env_file: /etc/awgram.env
-awgram_env_mode: "0640"
-awgram_arch: amd64

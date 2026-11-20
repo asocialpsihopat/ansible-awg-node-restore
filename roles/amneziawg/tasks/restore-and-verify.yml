@@ -1,7 +1,8 @@
 ---
 # Восстановление awg0 из бэкапа (AWG-04) и побайтовая верификация
 # параметров обфускации (AWG-05, критический инвариант AGENTS.md).
-# Вызывается из main.yml один раз (маркер amneziawg_restore_marker).
+# Вызывается из main.yml, когда бэкап появился/изменился (маркер хранит
+# sha256 последнего верифицированного бэкапа).
 
 # --- Эталон: group_vars, либо извлечение из бэкапа ДО восстановления ---
 
@@ -30,7 +31,6 @@
       tar -xzf {{ amneziawg_backup_remote }}
       -C {{ amneziawg_expected_conf_dir }}
       --wildcards '*awg0.conf'
-  register: amneziawg_expected_extract
   changed_when: true
   when: not amneziawg_expected_from_vars | bool
 
@@ -50,6 +50,23 @@
       обфускации (AWG-05) невозможна, и ТЗ запрещает восстановление без неё.
   when: not amneziawg_expected_from_vars | bool
 
+# --- Снимок текущего состояния (откат при неудаче) ---
+
+- name: Проверить наличие текущего awg0.conf перед восстановлением
+  ansible.builtin.stat:
+    path: "{{ amneziawg_conf_path }}"
+  register: amneziawg_conf_pre_restore
+
+- name: Снимок текущего awg0.conf перед восстановлением
+  ansible.builtin.copy:
+    src: "{{ amneziawg_conf_path }}"
+    dest: "{{ amneziawg_dir }}/awg0.conf.pre-restore.{{ ansible_date_time.epoch }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0600"
+  when: amneziawg_conf_pre_restore.stat.exists
+
 # --- Восстановление (AWG-04) ---
 
 - name: Восстановить awg0 через manage_amneziawg.sh restore
@@ -65,6 +82,7 @@
     fail_msg: >-
       manage_amneziawg.sh restore завершился с кодом {{ amneziawg_restore_run.rc }};
       вывод: {{ amneziawg_restore_run.stdout }}{{ amneziawg_restore_run.stderr }}
+      Снимок прежнего конфига: {{ amneziawg_dir }}/awg0.conf.pre-restore.*
 
 # --- Верификация обфускации (AWG-05): побайтовое сравнение ---
 
@@ -101,12 +119,18 @@
       «Критическое требование»).
   when: (amneziawg_obf_mismatches | default([])) | length > 0
 
-- name: Маркер успешного восстановления и верификации (идемпотентность AWG-06)
-  ansible.builtin.file:
-    path: "{{ amneziawg_restore_marker }}"
-    state: touch
+- name: Маркер успешной верификации (sha256 бэкапа, идемпотентность AWG-06)
+  ansible.builtin.copy:
+    content: "{{ amneziawg_backup_stat.stat.checksum }}\n"
+    dest: "{{ amneziawg_restore_marker }}"
     owner: root
     group: root
     mode: "0644"
-    modification_time: preserve
-    access_time: preserve
+
+# --- Гигиена: извлечённый эталон содержит приватный ключ ---
+
+- name: Удалить каталог извлечённого эталона
+  ansible.builtin.file:
+    path: "{{ amneziawg_expected_conf_dir }}"
+    state: absent
+  when: not amneziawg_expected_from_vars | bool

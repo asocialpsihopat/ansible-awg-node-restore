@@ -1,73 +1,182 @@
 ---
-# Роль amneziawg — сервер awg0 (ТЗ 3.1).
+# Роль amneziawg — сервер awg0 (ТЗ 3.1, AWG-01..AWG-06).
 # Полный Molecule-тест невозможен (требования к ядру и перезагрузкам — ТЗ
-# раздел 7); обязательны: линтинг, --check-режим и acceptance-тесты вручную.
+# раздел 7); обязательны: линтинг, --check-режим, unit-тесты провижининга
+# (tests/test_provision_script.py) и acceptance-тесты вручную.
 
-# --- Предусловия ---
+# --- Предусловия: эталон обфускации обязателен (AWG-05) ---
 
-- name: Assert — бэкап awg0 присутствует на контроллере
+- name: Проверить бэкап awg0 на контроллере (хэш для идемпотентности AWG-04)
+  # Выполняется всегда (даже при amneziawg_restore_backup=false), чтобы
+  # дальше не было обращений к несуществующему результату skipped-задачи.
   ansible.builtin.stat:
     path: "{{ amneziawg_backup_src }}"
+    checksum_algorithm: sha256
   delegate_to: localhost
   become: false
   register: amneziawg_backup_stat
 
-- name: Assert — файл бэкапа существует и не пуст
+- name: Assert — есть эталон для побайтовой верификации обфускации (AWG-05)
   ansible.builtin.assert:
     that:
-      - amneziawg_backup_stat.stat.exists
-      - amneziawg_backup_stat.stat.size | int > 0
+      - >-
+        (expected_obfuscation is defined and expected_obfuscation | length > 0)
+        or (amneziawg_restore_backup | bool and amneziawg_backup_stat.stat.exists)
     fail_msg: >-
-      Не найден {{ amneziawg_backup_src }}. Создайте симлинк из
-      ~/secrets/ansible-vpn/awg-backup.tar.gz (см. files/README.md).
-      Восстановление обфускации без бэкапа невозможно (AWG-04/AWG-05).
+      Нет ни expected_obfuscation (group_vars/all/vault.yml), ни
+      {{ amneziawg_backup_src }}: побайтовая верификация обфускации (AWG-05)
+      невозможна. ТЗ запрещает восстановление обфускации без проверки, поэтому
+      плейбук останавливается (не предупреждение).
 
 # --- AWG-01: зависимости ---
 
-- name: Установить зависимости (DKMS, headers, ufw, tools)
+- name: Установить зависимости (DKMS, headers, ufw, minisign)
   ansible.builtin.package:
     name: "{{ amneziawg_packages }}"
     state: present
 
-# --- AWG-06: guard идемпотентности установки ---
+# --- AWG-02/AWG-06: установлен ли уже awg ---
 
-- name: Проверить, установлен ли уже awg
+- name: Проверить, установлен ли бинарник awg
   ansible.builtin.stat:
     path: "{{ amneziawg_binary_path }}"
   register: amneziawg_binary_stat
 
-# --- AWG-02: установщик bivlked (только реальный режим; в --check
-# выполнение установщика не требуется по ТЗ раздел 7) ---
-- name: Блок установки bivlked (пропускается в check-режиме)
+- name: Проверить, существует ли конфиг awg0
+  ansible.builtin.stat:
+    path: "{{ amneziawg_conf_path }}"
+  register: amneziawg_conf_stat
+
+- name: "Зафиксировать исходное состояние установки (AWG-06: guard)"
+  ansible.builtin.set_fact:
+    amneziawg_install_finished: >-
+      {{ amneziawg_binary_stat.stat.exists and amneziawg_conf_stat.stat.exists }}
+
+# --- AWG-02/AWG-03: установка с оркестрируемыми перезагрузками ---
+# В --check установщик не запускается (ТЗ раздел 7).
+- name: Блок установки bivlked (только реальный режим)
   when:
-    - not amneziawg_binary_stat.stat.exists
+    - not amneziawg_install_finished | bool
     - not ansible_check_mode
   block:
-    - name: Скачать установщик (releases/latest/download)
-      ansible.builtin.get_url:
-        url: "{{ bivlked_release_url }}/{{ amneziawg_installer_asset }}"
-        dest: /tmp/bivlked-install.sh
-        mode: "0700"
+    - name: Создать каталог установщика и состояния {{ amneziawg_dir }}
+      ansible.builtin.file:
+        path: "{{ amneziawg_dir }}"
+        state: directory
         owner: root
         group: root
+        mode: "0700"
 
-    - name: Запуск установщика --yes (AWG-02/03, до двух перезагрузок)
-      ansible.builtin.include_tasks: install-with-reboots.yml
+    - name: Скачать пиннированный установщик (AWG-02)
+      ansible.builtin.get_url:
+        url: "{{ amneziawg_installer_url }}"
+        dest: "{{ amneziawg_installer_local_path }}"
+        checksum: "{{ amneziawg_installer_checksum }}"
+        owner: root
+        group: root
+        mode: "0700"
+        timeout: 120
 
-# --- AWG-04: восстановление из бэкапа (один раз; повторный запуск
-# плейбука не перезаписывает существующую конфигурацию — AWG-06) ---
+    - name: Скачать minisign-подпись установщика
+      ansible.builtin.get_url:
+        url: "{{ amneziawg_installer_url }}.minisig"
+        dest: "{{ amneziawg_installer_local_path }}.minisig"
+        owner: root
+        group: root
+        mode: "0600"
+        timeout: 60
 
-- name: Проверить маркер уже выполненного восстановления
+    - name: Проверить minisign-подпись установщика (защита от подмены релиза)
+      ansible.builtin.command:
+        cmd: >-
+          minisign -V -m {{ amneziawg_installer_local_path }}
+          -P {{ amneziawg_minisign_pubkey }}
+      register: amneziawg_minisign_check
+      changed_when: false
+      # Обоснование command: модуля для minisign нет; команда только читает
+      # файл и проверяет подпись, ничего не меняя.
+
+    - name: Каталоги провижининга и reboot-шима
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ amneziawg_provision_dir }}"
+        - "{{ amneziawg_reboot_shim_dir }}"
+
+    - name: Развернуть reboot-шим (перезагрузку выполняет Ansible, AWG-03)
+      ansible.builtin.copy:
+        src: reboot-shim/reboot
+        dest: "{{ amneziawg_reboot_shim_dir }}/reboot"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Развернуть скрипт провижининга
+      ansible.builtin.copy:
+        src: awg-provision.sh
+        dest: "{{ amneziawg_provision_script }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Развернуть окружение провижининга
+      ansible.builtin.template:
+        src: awg-provision.env.j2
+        dest: "{{ amneziawg_provision_env }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Установка с оркестрируемыми перезагрузками (попытки включительно)
+      ansible.builtin.include_tasks: provision-attempt.yml
+      loop: "{{ range(0, amneziawg_max_reboots + 1) | list }}"
+      loop_control:
+        loop_var: amneziawg_attempt
+
+    - name: Assert — установка завершилась в пределах лимита перезагрузок (AWG-03)
+      ansible.builtin.assert:
+        that: amneziawg_install_finished | bool
+        fail_msg: >-
+          Установщик не завершил установку за {{ amneziawg_max_reboots }}
+          перезагрузки (AWG-03). Смотрите {{ amneziawg_provision_log }} и
+          {{ amneziawg_install_log }}.
+
+# --- AWG-04/AWG-05: восстановление из бэкапа и верификация обфускации ---
+
+- name: Проверить маркер уже выполненной верификации
   ansible.builtin.stat:
     path: "{{ amneziawg_restore_marker }}"
   register: amneziawg_restore_marker_stat
 
-- name: Блок восстановления и верификации (пропускается в check-режиме)
+- name: Прочитать хэш бэкапа из маркера (если маркер есть)
+  ansible.builtin.slurp:
+    src: "{{ amneziawg_restore_marker }}"
+  register: amneziawg_restore_marker_slurp
+  when: amneziawg_restore_marker_stat.stat.exists
+
+- name: Зафиксировать хэш последнего верифицированного бэкапа
+  ansible.builtin.set_fact:
+    amneziawg_restore_marker_hash: >-
+      {{ (amneziawg_restore_marker_slurp.content | b64decode | trim)
+         if amneziawg_restore_marker_stat.stat.exists else '' }}
+
+- name: Определить необходимость восстановления (бэкап появился или изменился)
+  ansible.builtin.set_fact:
+    amneziawg_restore_needed: >-
+      {{ amneziawg_restore_backup | bool
+         and amneziawg_backup_stat.stat.exists
+         and amneziawg_restore_marker_hash != amneziawg_backup_stat.stat.checksum }}
+
+- name: Блок восстановления и верификации (AWG-04/AWG-05)
   when:
-    - not amneziawg_restore_marker_stat.stat.exists
+    - amneziawg_restore_needed | bool
     - not ansible_check_mode
   block:
-    - name: Скопировать бэкап на сервер
+    - name: Скопировать бэкап на сервер (0600, не /tmp)
       ansible.builtin.copy:
         src: "{{ amneziawg_backup_src }}"
         dest: "{{ amneziawg_backup_remote }}"
@@ -78,13 +187,14 @@
     - name: Развернуть блок восстановления
       ansible.builtin.include_tasks: restore-and-verify.yml
 
-# --- Сервис и контроль (AWG-06: не перезапускаем без изменений) ---
+# --- AWG-06: сервис и контроль (без перезапуска при отсутствии изменений) ---
 
 - name: Включить и запустить awg-quick@awg0
   ansible.builtin.systemd:
     name: "{{ amneziawg_service }}"
     enabled: true
     state: started
+  when: not ansible_check_mode
 
 - name: "Проверить awg show awg0 (DoD A.1: интерфейс с пирами)"
   ansible.builtin.command:
