@@ -22,8 +22,11 @@ routing_rule_pref_default: 30000  # всё остальное: lookup awg1
 routing_rule_pref_endpoint: 10000  # защита от петли: endpoint AWG1 → main
 
 # Интерфейсы.
+routing_awg0_dev: awg0          # входной туннель клиентов (iif awg0)
 routing_awg1_dev: awg1
 routing_main_dev: eth0          # основной провайдер (uplink entry-сервера)
+# Клиентская сеть awg0 — для NAT/FORWARD при выходе через awg1.
+routing_awg0_network: 10.13.1.0/24
 
 # IP endpoint AWG1 (защита от петли RT-06). Устанавливается ролью awg_client
 # (вырезается из Endpoint конфига awg1) или явно в group_vars. Пусто = защиты нет,

@@ -51,12 +51,64 @@ def _table_routes(host, table):
     return host.run(f"ip route show table {table}").stdout
 
 
-def test_setup_rules_present(host):
+def test_setup_rules_have_selectors(host):
     rules = _rules(host)
-    # RT-03: НЕ-РФ трафик → таблица awg1 (default).
-    assert re.search(r"^30000:.*lookup 101", rules, re.M)
-    # RT-06: защита от петли — endpoint идёт в main.
-    assert re.search(r"^10000:.*lookup main", rules, re.M)
+    # RT-03: только трафик клиентов (iif awg0) → таблица awg1.
+    assert re.search(r"^30000:.*iif awg0 lookup 101", rules, re.M)
+    # RT-01/RT-02: правило РФ-трафика тоже ограничено интерфейсом клиентов.
+    assert re.search(r"^20000:.*iif awg0 lookup (10003|101)", rules, re.M)
+    # RT-06: endpoint — точный /32 в main, а НЕ catch-all (регрессия P0).
+    # iproute2 печатает host-маршрут правила без "/32" — допускаем оба вида.
+    assert re.search(r"^10000:.*to 203\.0\.113\.10(/32)? lookup main", rules, re.M)
+    assert not re.search(r"^10000:\s+from all lookup main\s*$", rules, re.M)
+
+
+def test_host_traffic_stays_in_main(host):
+    # Хост-трафик (SSH, apt, BGP-сессия) не должен уезжать в тоннели.
+    out = host.run("ip route get 8.8.8.8").stdout
+    assert "table 101" not in out, out
+    assert "table 10003" not in out, out
+
+
+def test_client_traffic_non_ru_uses_awg1(host):
+    # RT-03: НЕ-РФ трафик клиента (iif awg0) → default в таблице awg1.
+    host.run("/usr/local/bin/awg-routing.sh warp")
+    out = host.run("ip route get 8.8.8.8 from 10.13.1.2 iif awg0").stdout
+    assert "dev awg1" in out, out
+    assert "table 101" in out, out
+
+
+def test_client_ru_traffic_uses_bgp_table(host):
+    # RT-01: РФ-префикс из таблицы BGP-фида → warp.
+    host.run("/usr/local/bin/awg-routing.sh warp")
+    out = host.run("ip route get 5.255.255.242 from 10.13.1.2 iif awg0").stdout
+    assert "dev warp" in out, out
+    assert "table 10003" in out, out
+
+
+def test_legacy_catchall_rule_is_normalized(host):
+    # Апгрейд со старой версии: catch-all pref 10000 lookup main должен
+    # быть заменён точным endpoint-правилом (регрессия P0).
+    host.run("ip rule del pref 10000")
+    host.run("ip rule add pref 10000 lookup main")
+    assert re.search(r"^10000:\s+from all lookup main", _rules(host), re.M)
+    result = host.run("/usr/local/bin/awg-routing.sh setup")
+    assert result.rc == 0, result.stderr
+    rules = _rules(host)
+    assert not re.search(r"^10000:\s+from all lookup main", rules, re.M)
+    assert re.search(r"^10000:.*to 203\.0\.113\.10(/32)? lookup main", rules, re.M)
+
+
+def test_status_detects_rule_mismatch(host):
+    # NF-03: status обязан возвращать exit 1 при расхождении, а не «ok».
+    host.run("ip rule del pref 30000")
+    host.run("ip rule add pref 30000 iif awg0 lookup 102")
+    try:
+        result = host.run("/usr/local/bin/awg-routing.sh status")
+        assert result.rc == 1, result.stdout
+        assert "STATUS=fail component=routing" in result.stdout
+    finally:
+        host.run("/usr/local/bin/awg-routing.sh setup")
 
 
 def test_awg1_table_has_default_route(host):
@@ -165,7 +217,8 @@ def test_telegram_rule_present_before_rf(host):
     # antifilter — иначе трафик ушёл бы через WARP вместо awg1.
     rules = _rules(host)
     assert re.search(r"^15000:.*lookup 102", rules, re.M)
-    assert re.search(r"^10000:.*lookup main", rules, re.M)
+    # Endpoint-правило — точный /32, не catch-all (регрессия P0).
+    assert re.search(r"^10000:.*to 203\.0\.113\.10(/32)? lookup main", rules, re.M)
 
 
 def test_telegram_routes_from_fixture(host):

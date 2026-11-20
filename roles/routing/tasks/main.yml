@@ -24,9 +24,11 @@
       Приоритеты ip rule должны быть уникальны и упорядочены
       (endpoint < rf < default) — иначе каскад маршрутизации нарушается.
 
-- name: Установить iproute2 (ip rule / ip route)
+- name: Установить iproute2 и iptables (ip rule / ip route / NAT)
   ansible.builtin.package:
-    name: iproute2
+    name:
+      - iproute2
+      - iptables
     state: present
 
 - name: Развернуть окружение скрипта /etc/default/awg-routing
