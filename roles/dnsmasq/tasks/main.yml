@@ -1,18 +1,22 @@
 ---
-# Роль dnsmasq — DNS для VPN-клиентов (раздел 3.7 ТЗ).
+# Роль dnsmasq — DNS для VPN-клиентов (раздел 3.5 ТЗ).
 # Воспроизводит конфигурацию старого сервера; DNS клиентов не меняется.
 
 - name: Assert — параметры DNS валидны и заданы
   ansible.builtin.assert:
     that:
       - dnsmasq_listen_address is match('^([0-9]{1,3}\.){3}[0-9]{1,3}$')
-      - dnsmasq_add_subnet is match('^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$')
+      # DNS-03: дефолта нет. default('') не даёт упасть на undefined —
+      # отдельная проверка is defined объясняет причину в fail_msg.
+      - dnsmasq_add_subnet is defined
+      - dnsmasq_add_subnet | default('') is match('^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$')
       - dnsmasq_upstream_servers | length > 0
       - dnsmasq_upstream_interface | length > 0
     fail_msg: >-
       Некорректные параметры dnsmasq: listen-address должен быть IPv4,
-      add-subnet — IPv4/префикс, список апстримов непуст. add-subnet
-      задаётся вручную вместе с IP awg1 (не вычисляется из endpoint).
+      add-subnet — IPv4/префикс, список апстримов непуст. dnsmasq_add_subnet
+      обязателен (дефолта нет), задаётся вручную вместе с IP awg1
+      (не вычисляется из endpoint).
 
 - name: Установить dnsmasq
   ansible.builtin.package:

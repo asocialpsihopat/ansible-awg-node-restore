@@ -22,6 +22,9 @@ provisioner:
         # В контейнере ufw не управляет netfilter — проверка правил не входит
         # в scope роли (это acceptance-пункт на реальном VPS).
         dnsmasq_ufw_enabled: false
+        # DNS-03: переменная обязательна (дефолта в роли нет). Значение —
+        # фикстура молекулы, а не реальный внешний IP.
+        dnsmasq_add_subnet: "46.8.100.195/24"
 verifier:
   name: testinfra
 scenario:
