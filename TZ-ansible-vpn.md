@@ -175,7 +175,7 @@ add-subnet=46.8.100.195/24         # dnsmasq_add_subnet, обязательна�
 
 - **HC-W1**: Запуск каждые 2–5 минут с `RandomizedDelaySec`.
 - **HC-W2**: Критерий «жив»: `ping -c 1 -W 3 -I warp 1.1.1.1`. Пинга достаточно.
-- **HC-W3**: При сбое: `systemctl restart awg-quick@warp` и немедленно переключить РФ-трафик на `awg1` через вызов routing-скрипта.
+- **HC-W3**: При сбое: `systemctl restart wg-quick@warp` и немедленно переключить РФ-трафик на `awg1` через вызов routing-скрипта.
 - **HC-W4**: При восстановлении: немедленно вернуть РФ-трафик на WARP.
 - **HC-W5**: Защита от циклов: вести счётчик неудачных рестартов. После 3 подряд — прекратить рестарты на 30 минут, но продолжать держать РФ-трафик на `awg1` и периодически проверять WARP.
 - **HC-W6**: Логирование: journald + `/var/log/awg-watchdog-warp.log`.
@@ -191,7 +191,8 @@ add-subnet=46.8.100.195/24         # dnsmasq_add_subnet, обязательна�
 #### 3.6.3. BGP (`awg-watchdog-bgp.timer`)
 
 - **HC-B1**: Отдельный таймер (~5 минут), **без рестартов BIRD** — только
-  наблюдение: состояние сессии и число полученных префиксов.- **HC-B2**: Статус `STATUS=ok component=bgp state=<Established|...>
+  наблюдение: состояние сессии и число полученных префиксов.
+- **HC-B2**: Статус `STATUS=ok component=bgp state=<Established|...>
   routes=N`; при `state != Established` или `routes < healthcheck_bgp_min_routes`
   — `STATUS=degraded` и exit 1. При `BGP_ENABLED=0` — `STATUS=skip`, exit 0.
 - **HC-B3**: Проблема BGP не влияет на fallback РФ-трафика: маршруты WARP
