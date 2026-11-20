@@ -1,0 +1,7 @@
+# /etc/sysctl.d/99-awg-cascade.conf
+# Каскадный форвардинг VPN-узла (роль warp). Управляется плейбуком.
+# ip_forward — транзит awg0 → warp/awg1; rp_filter=2 (loose) — обратные
+# пакеты приходят не тем интерфейсом, что ушёл запрос (policy-routing).
+net.ipv4.ip_forward = 1
+net.ipv4.conf.all.rp_filter = 2
+net.ipv4.conf.default.rp_filter = 2

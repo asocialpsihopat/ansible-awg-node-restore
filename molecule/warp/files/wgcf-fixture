@@ -1,0 +1,6 @@
+#!/bin/sh
+# Фикстура wgcf для molecule: роль не должна ходить в API Cloudflare.
+# Профиль и аккаунт предзасеяны в prepare.yml, поэтому команды не вызываются;
+# любой вызов — ошибка теста.
+echo "STATUS=fail component=warp detail=wgcf-stub-called" >&2
+exit 1

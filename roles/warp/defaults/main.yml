@@ -1,42 +1,75 @@
 ---
 # Роль warp — Cloudflare WARP как нативный WireGuard (WR-01) и BGP-фид
-# antifilter.network через BIRD (WR-02). Порядок запуска и идемпотентность —
-# WR-03. Полный acceptance — ручной (ТЗ A.3): запрос к РФ-ресурсу через warp.
+# antifilter.network через BIRD (WR-02). Источник — гайд bivlked WARP-RU.md
+# с одним осознанным отличием: в warp_kernel добавлен `onlink = false`
+# (в гайде пропущен, и ядро ставит RTNH_F_ONLINK для маршрутов через warp).
+# Полный acceptance — ручной (ТЗ A.3): запрос к РФ-ресурсу через warp.
 
-# Пакеты.
+# Пакеты: bird2 — синтаксис BIRD 2 (в Debian 13 рядом bird3, он не подходит);
+# wireguard-tools — wg-quick/wg для нативного WARP.
 warp_packages:
   - wireguard-tools
   - bird2
+  - curl
 
-# Конфиг WARP (нативный wg-quick).
+# --- wgcf (WR-01): регистрация WARP и выпуск профиля ---
+# Версия и sha256 зафиксированы (tests/test_pinning.py). Архитектура entry-
+# сервера — amd64; при смене платформы обновить arch и sha256 по checksums.txt
+# релиза (https://github.com/ViRb3/wgcf/releases).
+warp_wgcf_repo: ViRb3/wgcf
+warp_wgcf_version: "2.2.32"
+warp_wgcf_sha256: 2ff97f2201972ce582a424455d50a3719a380eef0cd1f3144f7779348e122a2c  # pragma: allowlist secret (публичный sha256 релиза)
+warp_wgcf_arch: amd64
+warp_wgcf_dir: /root/warp
+warp_wgcf_binary: "{{ warp_wgcf_dir }}/wgcf"
+warp_wgcf_account: "{{ warp_wgcf_dir }}/wgcf-account.toml"
+warp_wgcf_profile: "{{ warp_wgcf_dir }}/wgcf-profile.conf"
+warp_wgcf_url: >-
+  https://github.com/{{ warp_wgcf_repo }}/releases/download/v{{ warp_wgcf_version
+  }}/wgcf_{{ warp_wgcf_version }}_linux_{{ warp_wgcf_arch }}
+
+# --- Интерфейс warp (конфиг рендерится из профиля wgcf) ---
 warp_conf_dir: /etc/wireguard
 warp_conf_path: /etc/wireguard/warp.conf
 warp_conf_mode: "0600"
 warp_service: wg-quick@warp
 warp_endpoint_host: engage.cloudflareclient.com
 warp_endpoint_port: 2408
+warp_mtu: 1280
+# Адрес интерфейса берётся из wgcf-profile.conf (только IPv4); пустое
+# значение — признак «профиль ещё не разобран» (assert в задачах).
+warp_address_v4: ""
 
-# Адрес интерфейса и таблица, из которой маршрутизируется РФ-трафик
-# (таблицу НАПОЛНЯЕТ BIRD — импорт российских префиксов; конвенция гайда).
-warp_address_v4: 172.16.0.2/32
+# Таблица РФ-префиксов (наполняет BIRD; читает роль routing). Конвенция
+# гайда WARP-RU — 10003 в этом проекте (единый владелец — roles/routing).
 warp_routetable: "{{ routing_table_rf | default(10003) }}"
 
-# Регистрация устройства в Cloudflare WARP (однократная; повторный запуск
-# роли НЕ перерегистрирует — WR-03). Скрипт пишется в /usr/local/sbin.
-warp_register_script: /usr/local/sbin/warp-register.sh
+# Клиентская сеть awg0 — для MASQUERADE и FORWARD (NAT в гайде без -s,
+# здесь ужесточено до подсети клиентов: серверный трафик не маскарадится).
+warp_awg0_dev: awg0
+warp_awg0_network: 10.13.1.0/24
+
+# --- sysctl каскада (форвардинг + асимметричный rp_filter) ---
+warp_sysctl_path: /etc/sysctl.d/99-awg-cascade.conf
 
 # --- BGP-фид antifilter.network (WR-02) ---
-# Данные BGP-сессии выдаются antifilter.network после регистрации на их
-# стороне. Значения НЕ секрет репозитория, но задаются в inventory/vault
-# (warp_bird_router_id, warp_bird_neighbor_ip, warp_bird_password).
+# Параметры подписки выдаёт antifilter.network; значения ниже — из гайда
+# WARP-RU.md и переопределяемы в inventory. Пароль сессии (если выдан) —
+# в vault: warp_bird_password.
 warp_bird_feed_enabled: true
 warp_bird_conf_path: /etc/bird/bird.conf
-warp_bird_router_id: ""          # обязателен при включённом фиде (assert)
-warp_bird_local_as: 64512        # приватный AS из гайда antifilter
-warp_bird_neighbor_ip: ""        # обязателен при включённом фиде (assert)
-warp_bird_neighbor_as: 64513     # приватный AS antifilter (из их кабинета)
-warp_bird_password: ""           # пароль BGP-сессии из кабинета antifilter
+warp_bird_router_id: "{{ ansible_default_ipv4.address | default('') }}"
+warp_bird_local_as: 64999
+warp_bird_neighbor_ip: 45.148.244.55
+warp_bird_neighbor_as: 65444
+warp_bird_community: "65445:643"
+warp_bird_import_limit: 50000
+warp_bird_hold_time: 240
+warp_bird_password: ""
 warp_bird_service: bird
+# Ожидание Established при первом запуске (BGP-сессия поднимается не сразу).
+warp_bird_wait_retries: 6
+warp_bird_wait_delay_sec: 10
 
 # Основной провайдер entry-сервера.
 warp_main_dev: "{{ routing_main_dev | default('eth0') }}"

@@ -3,10 +3,5 @@
   hosts: all
   vars_files:
     - ../../group_vars/all/main.yml
-  pre_tasks:
-    # warp_routetable ссылается на routing_table_rf из group_vars (см. defaults).
-    - name: Тестовое переопределение источников внешних сервисов
-      ansible.builtin.set_fact:
-        warp_conf_local: true
   roles:
     - role: warp

@@ -19,11 +19,17 @@ provisioner:
   inventory:
     host_vars:
       awg-warp:
-        # Тестовые значения BGP-сессии (RFC 5737/64512: приватный AS, TEST-NET).
+        # Тестовые значения BGP-сессии (RFC 5737, приватные AS).
         warp_bird_router_id: 203.0.113.10
         warp_bird_neighbor_ip: 203.0.113.129
         warp_bird_password: test-only-bgp-password
-        warp_conf_local: true
+        # BGP-сессия в контейнере не поднимается (mock bird): не ждём 60 с.
+        warp_bird_wait_retries: 1
+        warp_bird_wait_delay_sec: 1
+        # wgcf не скачивается из сети: фикстурный бинарь из prepare.yml.
+        warp_wgcf_url: file:///usr/local/share/wgcf-fixture
+        # sha256 фикстуры molecule/warp/files/wgcf-fixture (см. tests/README).
+        warp_wgcf_sha256: 1fc10ea610b7fcaf909d6e51bfe91caa9669a9f407911e495f40e487a8e370a9  # pragma: allowlist secret (sha256 тестовой фикстуры)
 verifier:
   name: testinfra
 scenario:

@@ -1,91 +1,168 @@
 ---
 # Роль warp — Cloudflare WARP (нативный WireGuard) + BGP-фид antifilter (ТЗ 3.3).
 
-- name: Assert — BGP-фид включён, но нет данных сессии
+- name: Assert — данные BGP-сессии заданы, если фид включён
   ansible.builtin.assert:
     that:
       - warp_bird_router_id | length > 0
       - warp_bird_neighbor_ip | length > 0
     fail_msg: >-
-      warp_bird_feed_enabled=true, но не заданы warp_bird_router_id / warp_bird_neighbor_ip.
-      Данные выдаёт кабинет antifilter.network после регистрации; укажите их в
-      inventory (host_vars) или group_vars. Выключите warp_bird_feed_enabled,
-      если фид пока не нужен.
+      warp_bird_feed_enabled=true, но не заданы warp_bird_router_id /
+      warp_bird_neighbor_ip (router id по умолчанию берётся из
+      ansible_default_ipv4 — проверьте внешний IP). Данные выдаёт кабинет
+      antifilter.network после регистрации. Выключите warp_bird_feed_enabled,
+      если фид не нужен.
   when: warp_bird_feed_enabled | bool
 
-- name: Установить пакеты (wireguard-tools, bird2)
+- name: Установить пакеты (wireguard-tools, bird2, curl)
   ansible.builtin.package:
     name: "{{ warp_packages }}"
     state: present
 
-# --- WR-01: регистрация WARP (однократная, идемпотентная) ---
+# --- Форвардинг и rp_filter (каскад) ---
 
-- name: Проверить, зарегистрирован ли уже WARP
-  ansible.builtin.stat:
-    path: "{{ warp_conf_path }}"
-  register: warp_conf_stat
-
-- name: Развернуть скрипт регистрации WARP
+- name: Развернуть sysctl каскада ({{ warp_sysctl_path }})
   ansible.builtin.template:
-    src: warp-register.sh.j2
-    dest: "{{ warp_register_script }}"
+    src: sysctl-awg-cascade.conf.j2
+    dest: "{{ warp_sysctl_path }}"
     owner: root
     group: root
-    mode: "0750"
-  notify: Перезапустить wg-quick@warp
+    mode: "0644"
+  notify: Применить sysctl каскада
 
-- name: Зарегистрировать устройство WARP и создать конфиг (только реальный режим)
+- name: Применить sysctl до проверки значений
+  ansible.builtin.meta: flush_handlers
+
+- name: Прочитать net.ipv4.ip_forward
   ansible.builtin.command:
-    cmd: "{{ warp_register_script }}"
-  register: warp_register_run
-  changed_when: true
-  when:
-    - not warp_conf_stat.stat.exists
-    - not ansible_check_mode
+    cmd: sysctl -n net.ipv4.ip_forward
+  register: warp_sysctl_ip_forward
+  # Обоснование: чтение значения ядра, идиоматичного модуля нет.
+  changed_when: false
 
-- name: Assert — конфиг WARP создан
+- name: Assert — форвардинг включён (иначе каскад не работает)
   ansible.builtin.assert:
-    that: warp_conf_stat.stat.exists or (warp_register_run is defined and warp_register_run.rc == 0)
+    that: warp_sysctl_ip_forward.stdout | trim == '1'
     fail_msg: >-
-      Регистрация WARP не удалась (вывод: {{ warp_register_run.stdout | default('') }}).
-      Cloudflare API недоступен? Проверьте сеть и повторите.
-  when: not ansible_check_mode
+      net.ipv4.ip_forward != 1 после применения {{ warp_sysctl_path }}.
+      Проверьте, не переопределяют ли значение другие файлы sysctl.d.
 
-- name: Развернуть конфиг WARP из локального артефакта (если уже есть на контроллере)
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/files/warp.conf"
+# --- WR-01: WARP через wgcf (однократная регистрация, пиннинг версии) ---
+
+- name: Создать каталог wgcf (ключи WARP, 0700)
+  ansible.builtin.file:
+    path: "{{ warp_wgcf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Скачать пиннированный wgcf (sha256 из defaults)
+  ansible.builtin.get_url:
+    url: "{{ warp_wgcf_url }}"
+    dest: "{{ warp_wgcf_binary }}"
+    checksum: "sha256:{{ warp_wgcf_sha256 }}"
+    owner: root
+    group: root
+    mode: "0755"
+    timeout: 120
+
+- name: Зарегистрировать устройство WARP (однократно; creates account)
+  ansible.builtin.command:
+    cmd: "{{ warp_wgcf_binary }} register --accept-tos"
+    chdir: "{{ warp_wgcf_dir }}"
+    creates: "{{ warp_wgcf_account }}"
+  no_log: true
+  # Обоснование command: wgcf — внешний CLI, модулей нет; идемпотентность
+  # обеспечивает `creates` (повторная регистрация не выполняется, WR-03).
+
+- name: Выпустить профиль WireGuard из аккаунта WARP
+  ansible.builtin.command:
+    cmd: "{{ warp_wgcf_binary }} generate"
+    chdir: "{{ warp_wgcf_dir }}"
+    creates: "{{ warp_wgcf_profile }}"
+  no_log: true
+  # Обоснование command: см. выше; `creates` сохраняет уже выпущенный профиль.
+
+- name: Права 0600 на аккаунт и профиль wgcf (содержат приватные ключи)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - "{{ warp_wgcf_account }}"
+    - "{{ warp_wgcf_profile }}"
+
+- name: Прочитать профиль wgcf
+  ansible.builtin.slurp:
+    src: "{{ warp_wgcf_profile }}"
+  register: warp_wgcf_profile_slurp
+
+- name: Разобрать профиль wgcf (только IPv4-адрес, ключи)
+  ansible.builtin.set_fact:
+    warp_private_key: >-
+      {{ warp_wgcf_profile_slurp.content | b64decode
+         | regex_findall('^PrivateKey\s*=\s*(\S+)', multiline=True) | first | default('') }}
+    warp_peer_public_key: >-
+      {{ warp_wgcf_profile_slurp.content | b64decode
+         | regex_findall('^PublicKey\s*=\s*(\S+)', multiline=True) | first | default('') }}
+    warp_address_v4: >-
+      {{ warp_wgcf_profile_slurp.content | b64decode
+         | regex_findall('^Address\s*=\s*([0-9.]+/\d+)', multiline=True) | first | default('') }}
+    warp_profile_allowed_ips: >-
+      {{ warp_wgcf_profile_slurp.content | b64decode
+         | regex_findall('^AllowedIPs\s*=\s*(.+)$', multiline=True) | first | default('') }}
+
+- name: Assert — профиль wgcf содержит необходимые значения
+  ansible.builtin.assert:
+    that:
+      - warp_private_key | length > 0
+      - warp_peer_public_key | length > 0
+      - warp_address_v4 | length > 0
+      - "'0.0.0.0/0' in warp_profile_allowed_ips"
+    fail_msg: >-
+      Профиль {{ warp_wgcf_profile }} не содержит PrivateKey/PublicKey/
+      IPv4-адрес/AllowedIPs 0.0.0.0/0. Перевыпустите профиль:
+      {{ warp_wgcf_binary }} generate (после rm профиля).
+
+- name: Развернуть конфиг WARP (MTU 1280, Table=off, NAT/FORWARD)
+  ansible.builtin.template:
+    src: warp.conf.j2
     dest: "{{ warp_conf_path }}"
     owner: root
     group: root
     mode: "{{ warp_conf_mode }}"
-  when: warp_conf_local is defined and warp_conf_local | bool
   notify: Перезапустить wg-quick@warp
-
-- name: Установить права на конфиг WARP
-  ansible.builtin.file:
-    path: "{{ warp_conf_path }}"
-    owner: root
-    group: root
-    mode: "{{ warp_conf_mode }}"
 
 # --- WR-02: BIRD и BGP-фид antifilter.network ---
 
 - name: Каталог конфигов BIRD
   ansible.builtin.file:
-    path: /etc/bird
+    path: "{{ warp_bird_conf_path | dirname }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
+  when: warp_bird_feed_enabled | bool
 
-- name: Развернуть конфиг BIRD (импорт РФ-префиксов в таблицу {{ warp_routetable }})
+- name: "Развернуть конфиг BIRD (onlink=false, таблица маршрутов отдельная)"
   ansible.builtin.template:
     src: bird.conf.j2
     dest: "{{ warp_bird_conf_path }}"
     owner: root
-    group: root
-    mode: "0644"
+    group: bird
+    # Пароль BGP-сессии (если задан) не должен быть world-readable.
+    mode: "{{ '0640' if warp_bird_password | default('') | length > 0 else '0644' }}"
   notify: Перезапустить BIRD
+  when: warp_bird_feed_enabled | bool
+
+- name: Проверить синтаксис конфига BIRD до запуска
+  ansible.builtin.command:
+    cmd: bird -p -c {{ warp_bird_conf_path }}
+  register: warp_bird_parse
+  changed_when: false
+  # Обоснование: bird -p — единственный способ проверить синтаксис BIRD.
   when: warp_bird_feed_enabled | bool
 
 - name: Включить BIRD
@@ -94,6 +171,42 @@
     enabled: true
     state: started
   when: warp_bird_feed_enabled | bool
+
+- name: Проверить Established BGP-сессии (наблюдаемость WR-02)
+  when: warp_bird_feed_enabled | bool
+  block:
+    - name: Дождаться состояния Established
+      ansible.builtin.command:
+        cmd: birdc show protocols antifilter
+      register: warp_bird_protocols
+      changed_when: false
+      until: "'Established' in warp_bird_protocols.stdout"
+      retries: "{{ warp_bird_wait_retries }}"
+      delay: "{{ warp_bird_wait_delay_sec }}"
+      # Обоснование command: birdc — штатный CLI BIRD, модуля нет.
+  rescue:
+    - name: Предупредить — BGP-сессия ещё не Established (не сбой плейбука)
+      ansible.builtin.debug:
+        msg: >-
+          BGP-сессия antifilter не в состоянии Established за
+          {{ warp_bird_wait_retries * warp_bird_wait_delay_sec }} с.
+          BIRD переподключается сам (автоматический рестарт запрещён);
+          состояние и наполнение таблицы {{ warp_routetable }} контролирует
+          healthcheck (component=bgp). РФ-трафик до установления сессии идёт
+          по таблице awg1 (fallback).
+
+- name: Отключить BIRD, если фид выключен (гарантированная очистка)
+  ansible.builtin.systemd:
+    name: "{{ warp_bird_service }}"
+    enabled: false
+    state: stopped
+  when: not warp_bird_feed_enabled | bool
+
+- name: Удалить конфиг BIRD, если фид выключен
+  ansible.builtin.file:
+    path: "{{ warp_bird_conf_path }}"
+    state: absent
+  when: not warp_bird_feed_enabled | bool
 
 # --- WR-03: порядок запуска и идемпотентность ---
 

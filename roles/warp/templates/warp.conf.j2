@@ -1,0 +1,25 @@
+[Interface]
+# Конфиг WARP для нативного WireGuard (WR-01). Управляется ролью warp из
+# профиля wgcf; ручные правки перезаписываются плейбуком.
+PrivateKey = {{ warp_private_key }}
+Address = {{ warp_address_v4 }}
+MTU = {{ warp_mtu }}
+# Table = off: маршруты WARP не попадают в main — policy-routing принадлежит
+# роли routing (единый владелец правил). Без этого default сервера ушёл бы в WARP.
+Table = off
+# NAT и FORWARD — идемпотентно (-C перед -A/-I): правка не плодит дубликаты
+# при повторном поднятии интерфейса. FORWARD вставляется в начало цепочки,
+# чтобы не зависеть от порядка цепочек UFW.
+PostUp = iptables -t nat -C POSTROUTING -s {{ warp_awg0_network }} -o %i -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s {{ warp_awg0_network }} -o %i -j MASQUERADE
+PostUp = iptables -C FORWARD -i {{ warp_awg0_dev }} -o %i -j ACCEPT 2>/dev/null || iptables -I FORWARD -i {{ warp_awg0_dev }} -o %i -j ACCEPT
+PostUp = iptables -C FORWARD -i %i -o {{ warp_awg0_dev }} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I FORWARD -i %i -o {{ warp_awg0_dev }} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+PostDown = iptables -t nat -D POSTROUTING -s {{ warp_awg0_network }} -o %i -j MASQUERADE 2>/dev/null || true
+PostDown = iptables -D FORWARD -i {{ warp_awg0_dev }} -o %i -j ACCEPT 2>/dev/null || true
+PostDown = iptables -D FORWARD -i %i -o {{ warp_awg0_dev }} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || true
+
+[Peer]
+PublicKey = {{ warp_peer_public_key }}
+# Только IPv4: IPv6 из профиля не переносится (лишние пути утечки, гайд).
+AllowedIPs = 0.0.0.0/0
+Endpoint = {{ warp_endpoint_host }}:{{ warp_endpoint_port }}
+PersistentKeepalive = 25

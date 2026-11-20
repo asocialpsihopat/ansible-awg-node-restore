@@ -1,52 +1,81 @@
 # /etc/bird/bird.conf — импорт российских префиксов от BGP-фида
 # antifilter.network в таблицу {{ warp_routetable }} (ТЗ 3.3, WR-02).
 # Управляется ролью warp; ручные правки перезаписываются плейбуком.
+# Источник: гайд WARP-RU.md (bivlked) + onlink = false в warp_kernel.
 
 log syslog all;
 
+# Внешний IP entry-сервера (обязателен для BGP; assert в задачах роли).
 router id {{ warp_bird_router_id }};
 
-# Таблица, из которой маршрутизируется РФ-трафик (роль routing смотрит её).
-ipv4 table master4;
+# Российский сегмент фида помечается community 65445:643.
+define COUNTRY_RU = ({{ warp_bird_community | replace(':', ', ') }});
 
-filter rf_prefixes {
-    # Принимаем только префиксы, гео-приписанные к РФ (фид antifilter.network
-    # отдаёт уже отфильтрованный список; фильтр — защита от мусора).
-    if net ~ [ 0.0.0.0/0 ] then accept;
-    else reject;
+# Таблица маршрутов, которые уедут в ядро (Routetable РФ).
+ipv4 table warp_table;
+# Отдельная таблица для резолвинга адреса соседа: сессия multihop.
+ipv4 table igp4;
+
+filter warp_route {
+    # Адрес самого сервиса не должен уехать в WARP.
+    if {{ warp_bird_neighbor_ip }} ~ net then reject;
+    # Default с нужным community увёл бы в WARP весь трафик клиентов.
+    if net = 0.0.0.0/0 then reject;
+    if (COUNTRY_RU ~ bgp_community) then accept;
+    reject;
+}
+
+filter warp_kernel {
+    ifname = "{{ warp_interface | default('warp') }}";
+    # Отличие от гайда: без onlink ядро помечает маршруты RTNH_F_ONLINK
+    # (next-hop не резолвится в main-таблице — она не должна знать warp).
+    onlink = false;
+    accept;
 }
 
 protocol device {
     scan time 10;
 }
 
-protocol kernel {
-    # NB: learn — BIRD подхватывает маршруты, добавленные wg-quick/скриптами.
+# Маршруты ядра нужны только для резолвинга адреса соседа.
+# В основную таблицу BIRD не пишет ничего: export none.
+protocol kernel kernel_main {
+    learn;
     ipv4 {
+        table igp4;
         import all;
-        export all;
+        export none;
     };
-    learn on;
-    scan time 20;
-    # Маршруты уходят в таблицу, указанную в kernel-protocol.
 }
 
-protocol static {
+protocol pipe main_to_warp {
+    table master4;
+    peer table warp_table;
+    import none;
+    export all;
+}
+
+protocol kernel kernel_warp {
     ipv4 {
-        import all;
+        table warp_table;
+        import none;
+        export filter warp_kernel;
     };
+    kernel table {{ warp_routetable }};
 }
 
 protocol bgp antifilter {
-    description "BGP feed antifilter.network (российские префиксы)";
+    ipv4 {
+        import filter warp_route;
+        export none;
+        igp table igp4;
+        import limit {{ warp_bird_import_limit }} action block;
+    };
     local as {{ warp_bird_local_as }};
     neighbor {{ warp_bird_neighbor_ip }} as {{ warp_bird_neighbor_as }};
+{% if warp_bird_password | default('') | length > 0 %}
     password "{{ warp_bird_password }}";
-    ipv4 {
-        import filter rf_prefixes;
-        export none;
-    };
-    # Держать сессию живой даже при кратковременных сбоях линка.
-    hold time 180;
-    keepalive time 60;
+{% endif %}
+    multihop;
+    hold time {{ warp_bird_hold_time }};
 }

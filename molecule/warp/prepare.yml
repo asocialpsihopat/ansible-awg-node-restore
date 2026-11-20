@@ -1,26 +1,46 @@
 ---
-# Подготовка контейнера: mock-юниты wg-quick и bird (реального WireGuard-модуля
-# и сети Cloudflare в контейнере нет; проверяем конфигурацию и оркестрацию).
-# Конфиг warp.conf предзатянут в /etc/wireguard — регистрация в API Cloudflare
-# пропускается (не тестируем внешний сервис).
+# Подготовка контейнера: предзасеянные артефакты wgcf (без сети Cloudflare)
+# и mock-юниты wg-quick/bird. Реальный bird2 ставит роль — синтаксис конфига
+# проверяется настоящим `bird -p`.
 - name: Подготовка
   hosts: all
   tasks:
-    - name: Каталог конфигов WireGuard
+    - name: "Обновить кэш apt (пакеты роли: wireguard-tools, bird2)"
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 600
+
+    - name: Каталог ключей WARP (как в роли)
       ansible.builtin.file:
-        path: /etc/wireguard
+        path: /root/warp
         state: directory
         owner: root
         group: root
         mode: "0700"
 
-    - name: Предзатянуть фикстурный конфиг warp.conf (регистрация пропускается)
+    - name: Предзасеять профиль wgcf (регистрация в API пропускается)
       ansible.builtin.copy:
-        src: "{{ playbook_dir }}/files/warp.conf"
-        dest: /etc/wireguard/warp.conf
+        src: "{{ playbook_dir }}/files/wgcf-profile.conf"
+        dest: /root/warp/wgcf-profile.conf
         owner: root
         group: root
         mode: "0600"
+
+    - name: Предзасеять аккаунт wgcf (маркер «уже зарегистрирован»)
+      ansible.builtin.copy:
+        content: "# molecule fixture: WARP уже зарегистрирован\n"
+        dest: /root/warp/wgcf-account.toml
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Фикстура бинаря wgcf (замена скачиванию из GitHub)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/wgcf-fixture"
+        dest: /usr/local/share/wgcf-fixture
+        owner: root
+        group: root
+        mode: "0755"
 
     - name: Развернуть mock-юнит wg-quick@.service
       ansible.builtin.copy:
@@ -49,20 +69,3 @@
           Type=oneshot
           RemainAfterExit=yes
           ExecStart=/bin/true
-
-    - name: Копия фикстурного конфига для сверки в тестах
-      ansible.builtin.copy:
-        src: "{{ playbook_dir }}/files/warp.conf"
-        dest: /root/warp-fixture.conf
-        owner: root
-        group: root
-        mode: "0600"
-
-    - name: Установить curl и python3 для скрипта регистрации
-      ansible.builtin.apt:
-        name:
-          - curl
-          - python3
-        state: present
-        update_cache: true
-        cache_valid_time: 600

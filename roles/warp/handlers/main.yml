@@ -5,10 +5,14 @@
     state: restarted
 
 - name: Перезапустить BIRD
+  # restart, а не enable --now: запущенный демон не подхватывает новый конфиг.
   ansible.builtin.systemd:
     name: "{{ warp_bird_service }}"
     state: restarted
 
-- name: Systemd daemon-reload
-  ansible.builtin.systemd:
-    daemon_reload: true
+- name: Применить sysctl каскада
+  ansible.builtin.command:
+    cmd: sysctl --system
+  changed_when: true
+  # Обоснование command: идиоматичный модуль ansible.posix.sysctl требует
+  # отдельной коллекции; `sysctl --system` применяет все файлы sysctl.d.
