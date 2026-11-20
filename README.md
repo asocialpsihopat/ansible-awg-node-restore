@@ -9,9 +9,12 @@
   параметров обфускации);
 - **клиентский туннель `awg1`** — исходящий канал до зарубежного сервера;
 - **Cloudflare WARP** (`warp`) — выход для российского трафика;
-- **каскадную маршрутизацию**: РФ-трафик → WARP, НЕ-РФ → `awg1`, немедленный
-  fallback при сбоях и немедленный возврат;
-- **health-check'и** с автовосстановлением (watchdog'и WARP и `awg1`);
+- **каскадную маршрутизацию**: РФ-трафик клиентов → WARP, НЕ-РФ → `awg1`,
+  немедленный fallback при сбоях и немедленный возврат;
+- **локальный DNS-резолвер `dnsmasq`** на адресе `awg0` (без изменения
+  клиентских настроек DNS);
+- **health-check'и** с автовосстановлением (watchdog'и WARP и `awg1`) и
+  наблюдаемостью BGP;
 - **маршрутизацию трафика Telegram через `awg1`** (отключаемая опция) —
   доступность Telegram-бота на сервере с ограниченным доступом;
 - **Telegram-бот `awgram`** — управление сервером из Telegram.
@@ -26,13 +29,14 @@
 |---|---|---|
 | `amneziawg` | AWG-01..06 | Установка bivlked, восстановление `awg0` из бэкапа, верификация обфускации |
 | `awg_client` | CL-01..05 | Туннель `awg1` из входного конфига, порядок запуска после `awg1` |
-| `warp` | WR-01..03 | Cloudflare WARP (нативный WG), BGP-фид antifilter в таблице РФ |
-| `routing` | RT-01..06, RT-TG-01..04 | Каскад `awg-routing.sh` + Telegram-маршруты `awg-telegram-route.sh` |
-| `healthcheck` | HC-*, NF-03/07 | Watchdog'и с машиночитаемым статусом (`STATUS=...` в journald) |
-| `awgram` | BOT-01..05 | Telegram-бот: бинарник релиза, env через vault, восстановление базы |
+| `warp` | WR-01..04 | Cloudflare WARP (нативный WG, wgcf 2.2.32), BGP-фид antifilter в отдельной таблице |
+| `routing` | RT-01..06, RT-TG-01..04 | Каскад `awg-routing.sh` (селекторы `iif awg0`) + Telegram-маршруты `awg-telegram-route.sh` |
+| `dnsmasq` | DNS-01..05 | Локальный резолвер на адресе `awg0`, воспроизведение существующего конфига |
+| `healthcheck` | HC-*, NF-03/07 | Watchdog'и WARP/`awg1` + наблюдаемость BGP с машиночитаемым статусом (`STATUS=...` в journald) |
+| `awgram` | BOT-01..05 | Telegram-бот: upstream `install.sh` v0.13.4 (hardened), восстановление базы |
 
 Порядок ролей в `site.yml` не менять: `amneziawg → awg_client → warp →
-routing → healthcheck → awgram`.
+routing → dnsmasq → healthcheck → awgram`.
 
 ## Как развернуть
 
@@ -67,9 +71,11 @@ ansible-vault create --vault-password-file ~/secrets/ansible-vpn/vault-pass \
 ### 3. Инвентарь
 
 Скопируйте [`inventory.ini.example`](inventory.ini.example) в
-`inventory.local.ini` (игнорируется git) и укажите реальный хост и
-`awg1_internal_ip` — внутренний адрес удалённого AWG1-сервера (используется
-health-check'ом `awg1`).
+`inventory.local.ini` (игнорируется git; именно этот путь указан в
+`ansible.cfg`) и укажите реальный хост, `awg1_internal_ip` — внутренний адрес
+удалённого AWG1-сервера (используется health-check'ом `awg1`) — и
+`dnsmasq_add_subnet` (например, `46.8.100.195/24`; обязательная переменная,
+из endpoint не вычисляется).
 
 ### 4. Запуск
 
@@ -82,25 +88,37 @@ ansible-playbook site.yml --ask-vault-pass              # второй: changed=
 Ключевые настраиваемые переменные (все с комментариями в
 `group_vars/all/main.yml`):
 
-- `awgram_release_base_url` — URL релизов awgram (зависит от апстрима);
 - `awg1_internal_ip` — из inventory, см. выше;
+- `dnsmasq_add_subnet` — подсеть для `add-subnet` (обязательна, задаётся
+  вместе с адресом `awg1`);
 - `awg_telegram_route_enabled` — маршрутизация Telegram через `awg1`
   (по умолчанию `true`; на сервере без ограничений отключить в inventory).
+
+Версии внешних установщиков пиннятся в `roles/*/defaults` (bivlked v6.3.5,
+wgcf 2.2.32, awgram v0.13.4) и проверяются `tests/test_pinning.py`;
+`releases/latest` не используется.
 
 ## Как запустить тесты
 
 Требуется venv с ansible-core/molecule (`source .venv/bin/activate`);
 линтеры — системные.
 
+`pre-commit` запускайте **без активированного venv** (или с системным
+`ansible-lint` в PATH): хуки используют системный ansible-lint, а
+`ansible-core` из venv может отличаться по версии — смешение даёт
+«Ansible CLI and python module versions do not match». Pytest-хук вызывает
+`.venv/bin/pytest` явно, поэтому venv для него не нужен.
+
 ```bash
 molecule test -s awg_client
 molecule test -s warp
-molecule test -s routing            # каскад + Telegram-маршруты (25 проверок)
+molecule test -s routing            # каскад + Telegram-маршруты
 molecule test -s routing-telegram-off  # гарантированная очистка при отключении
-molecule test -s healthcheck
+molecule test -s dnsmasq
+molecule test -s healthcheck        # WARP/awg1/BGP-наблюдаемость (20 проверок)
 molecule test -s awgram
 
-pytest tests/                       # юнит-тесты (обфускация AWG-05, гигиена секретов)
+pytest tests/                       # юнит-тесты (пиннинг, AWG-05, секреты, провижининг)
 ansible-lint site.yml roles/        # профиль production
 yamllint .
 ansible-playbook site.yml --syntax-check
@@ -134,6 +152,8 @@ pre-commit run --all-files          # все ворота разом
 | 6 | Перезагрузка entry-сервера: всё восстанавливается без ручного вмешательства | вручную (reboot) |
 | 7 | Идемпотентность: второй прогон → `changed=0` (кроме таймеров) | molecule (шаг idempotence) + вручную на VPS |
 | 8 | Telegram-маршруты через `awg1`, восстановление после рестарта туннеля, полная очистка при отключении | molecule `routing` + `routing-telegram-off` + вручную |
+| 9 | dnsmasq: `dig @<awg0 IP>` отвечает, порт 53 только на `awg0`, запросы уходят через `awg1` | molecule `dnsmasq` (конфиг/сервис/сокет) + вручную (`dig`, `tcpdump -ni awg1 port 53`, `ss -lunp`) |
+| 10 | BGP: сессия `Established`, потеря сессии не роняет плейбук, `STATUS=degraded` | molecule `healthcheck` (шимы `birdc`) + вручную (`birdc show protocols`) |
 
 ## Как воспроизвести проблемы
 

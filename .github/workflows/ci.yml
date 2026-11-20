@@ -34,6 +34,12 @@ jobs:
         run: yamllint .
       - name: ansible-lint
         run: ansible-lint site.yml roles/
+      - name: syntax-check (инвентарь из шаблона)
+        run: |
+          cp inventory.ini.example inventory.local.ini
+          ansible-playbook site.yml --syntax-check
+      - name: pytest (юнит-тесты, включая гигиену секретов)
+        run: pytest tests/ -q
 
   secrets:
     name: secrets (gitleaks по всей истории)
@@ -53,7 +59,7 @@ jobs:
     if: env.CI_SKIP_MOLECULE != 'true'
     strategy:
       matrix:
-        scenario: [routing, healthcheck, awgram]
+        scenario: [awg_client, warp, routing, routing-telegram-off, dnsmasq, healthcheck, awgram]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

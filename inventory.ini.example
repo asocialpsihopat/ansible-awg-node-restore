@@ -9,4 +9,5 @@
 
 [entry:vars]
 # awg1_internal_ip=10.8.1.1
+# dnsmasq_add_subnet=46.8.100.195/24
 # ansible_python_interpreter=/usr/bin/python3

@@ -28,7 +28,8 @@ gitleaks в `.pre-commit-config.yaml` — обоснование в коммен
 | `files/awg1.conf` | Приватный ключ awg1 | `~/secrets/ansible-vpn/awg1.conf` → симлинк | `.gitignore`, права `0600` |
 | `files/awgram.db` | База бота | `~/secrets/ansible-vpn/awgram.db` → симлинк | `.gitignore` |
 | `vault-pass*` | Пароль ansible-vault | вне репо, вне симлинков | `.gitignore` |
-| `inventory.local.ini` | Реальный адрес/пользователь VPS | локально | `.gitignore` |
+| `inventory.local.ini` | Реальный адрес/пользователь VPS, `awg1_internal_ip`, `dnsmasq_add_subnet` | локально | `.gitignore` |
+| `dnsmasq/dnsmasq.conf` (в secrets) | Эталон конфигурации резолвера старого VPS | `~/secrets/ansible-vpn/dnsmasq/dnsmasq.conf` | вне репо; роль шаблонизирует 6 директив, файл не копируется |
 | `.venv/` | Окружение (не секрет, но мусор) | локально | `.gitignore` |
 
 **Правило:** при добавлении нового чувствительного пути — обновить `.gitignore`
@@ -39,8 +40,18 @@ gitleaks в `.pre-commit-config.yaml` — обоснование в коммен
 ```bash
 pre-commit run --all-files     # yamllint, ansible-lint, gitleaks, detect-secrets, pytest-секреты
 molecule test -s <роль>        # затронутые роли
+pytest tests/                  # юнит-тесты (пиннинг, AWG-05, секреты, провижининг)
 ansible-playbook site.yml --syntax-check
 ```
+
+`pre-commit` запускается с системным `ansible-lint` (не из активированного
+venv): иначе версии ansible-core CLI и python-модуля расходятся и хук падает
+без нарушений. Pytest-хук использует `.venv/bin/pytest` явно.
+
+Версии внешних установщиков/бинарников (bivlked, wgcf, awgram) пиннятся в
+`roles/*/defaults` вместе с sha256. Обновление — отдельный коммит с новой
+версией и повторным acceptance; `releases/latest` запрещён (регрессия —
+`tests/test_pinning.py`).
 
 ## История git и публикация
 

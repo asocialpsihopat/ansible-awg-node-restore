@@ -9,11 +9,12 @@
 на Debian 13 (trixie). Поднимает: AmneziaWG-сервер `awg0` (установщик bivlked), исходящий туннель
 `awg1` до зарубежного сервера, Cloudflare WARP для РФ-трафика, каскадную маршрутизацию
 (включая опциональную маршрутизацию трафика Telegram через `awg1`, RT-TG в ТЗ),
-health-check'и с автовосстановлением, Telegram-бот `awgram`. Предназначен для публикации
+локальный DNS-резолвер `dnsmasq` на адресе `awg0`, health-check'и с автовосстановлением,
+Telegram-бот `awgram`. Предназначен для публикации
 в публичном репозитории GitHub (этапы: локально → Forgejo → GitHub).
 
 Порядок ролей в `site.yml` (не менять без явной причины):
-`amneziawg` → `awg_client` → `warp` → `routing` → `healthcheck` → `awgram`.
+`amneziawg` → `awg_client` → `warp` → `routing` → `dnsmasq` → `healthcheck` → `awgram`.
 
 ## Критические инварианты (нарушение = провал задачи)
 
@@ -33,18 +34,21 @@ health-check'и с автовосстановлением, Telegram-бот `awgr
    Архитектура готова к Prometheus textfile collector / алертам через `awgram`
    **без переписывания логики**.
 4. **Тесты обязательны (раздел 5 ТЗ).** `ansible-lint` + `yamllint` без ошибок; Molecule
-   (Docker, Debian 13) с `converge.yml`/`verify.yml` и `pytest-testinfra` для ролей
-   `awgram`, `healthcheck`, `routing`; тест идемпотентности (второй прогон → `changed=0`,
-   кроме таймеров). Для роли `amneziawg` полный Molecule невозможен (ядро/ребуты) —
-   линтинг + `--check`-режим + ручные acceptance-тесты (это ограничение задокументировано
-   в README, не обходить молча).
+   (Docker, Debian 13) с `converge.yml` и `pytest-testinfra` для ролей
+   `awg_client`, `warp`, `routing`, `dnsmasq`, `healthcheck`, `awgram`; тест
+   идемпотентности (второй прогон → `changed=0`, кроме таймеров). Для роли `amneziawg`
+   полный Molecule невозможен (ядро/ребуты) — линтинг + `--check`-режим + ручные
+   acceptance-тесты (это ограничение задокументировано в README, не обходить молча).
+5. **dnsmasq не меняет DNS (DNS-01..05).** Роль воспроизводит существующий конфиг
+   (6 директив, шаблон с нуля) и не трогает клиентские настройки; `dnsmasq_add_subnet`
+   задаётся явно, без вычисления из endpoint.
 
 ## Команды
 
 ```bash
 ansible-lint site.yml roles/     # линтер плейбуков/ролей
 yamllint .                       # линтер YAML
-molecule test -s routing         # тесты роли (awgram|healthcheck|routing)
+molecule test -s routing         # тесты роли (awg_client|warp|routing|dnsmasq|healthcheck|awgram)
 pytest tests/                    # юнит-тесты проекта (включая test_secrets.py)
 ansible-playbook site.yml --syntax-check
 pre-commit run --all-files       # все ворота разом
