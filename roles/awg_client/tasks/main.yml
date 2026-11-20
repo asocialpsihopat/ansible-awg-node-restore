@@ -86,14 +86,41 @@
     group: root
     mode: "0755"
 
-- name: "Развернуть конфиг awg1 (CL-01: расшифровка vault, права 600)"
+- name: "Развернуть конфиг awg1 (CL-01: расшифровка vault при необходимости, права 600)"
   ansible.builtin.copy:
     src: "{{ awg_client_conf_src }}"
     dest: "{{ awg_client_conf_dest }}"
     owner: root
     group: root
     mode: "{{ awg_client_conf_mode }}"
+    decrypt: "{{ awg_client_conf_vault | bool }}"
   notify: Перезапустить awg-quick@awg1
+
+- name: Проверить развёрнутый конфиг awg1 (CL-01/CL-02)
+  when: not ansible_check_mode
+  block:
+    - name: Прочитать развёрнутый конфиг awg1
+      ansible.builtin.slurp:
+        src: "{{ awg_client_conf_dest }}"
+      register: awg_client_conf_deployed
+
+    - name: Параметры развёрнутого конфига awg1
+      ansible.builtin.stat:
+        path: "{{ awg_client_conf_dest }}"
+      register: awg_client_conf_deployed_stat
+
+    - name: Assert — развёрнутый конфиг awg1 корректен (CL-01/CL-02)
+      ansible.builtin.assert:
+        that:
+          - awg_client_conf_deployed.content | b64decode | length > 0
+          - >-
+            awg_client_conf_deployed.content | b64decode
+            is search('^Table\s*=\s*off', multiline=True)
+          - awg_client_conf_deployed_stat.stat.mode == '0600'
+          - awg_client_conf_deployed_stat.stat.pw_name == 'root'
+        fail_msg: >-
+          Развёрнутый {{ awg_client_conf_dest }} не соответствует требованиям:
+          нужен Table = off (CL-02), права 0600 и владелец root.
 
 - name: Создать каталог drop-in для awg-quick@awg0
   ansible.builtin.file:
