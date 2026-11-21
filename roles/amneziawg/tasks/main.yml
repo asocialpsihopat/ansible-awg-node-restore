@@ -198,13 +198,20 @@
     cmd: awg show awg0
   register: amneziawg_show
   # Обоснование: команда только читает состояние интерфейса.
+  # failed_when: false — чтобы отсутствие интерфейса (rc!=0) обрабатывал assert
+  # ниже с внятным fail_msg, а не падало на самой command.
   changed_when: false
+  failed_when: false
   when: not ansible_check_mode
 
 - name: Assert — интерфейс awg0 поднят и имеет пиры
   ansible.builtin.assert:
     that:
-      - amneziawg_show.stdout | length > 0
+      # `awg show awg0` на пустом интерфейсе печатает только "interface: awg0"
+      # без строк "peer:", поэтому проверяем именно наличие пира (DoD A.1).
       - amneziawg_show.rc == 0
-    fail_msg: awg show awg0 пуст — интерфейс не поднят или пиры не восстановлены
+      - amneziawg_show.stdout is search('^peer:', multiline=True)
+    fail_msg: >-
+      awg show awg0 не содержит пиров (rc={{ amneziawg_show.rc }}) — интерфейс
+      не поднят или пиры не восстановлены из бэкапа.
   when: not ansible_check_mode
