@@ -1,24 +1,28 @@
-"""Testinfra-проверки роли dnsmasq (раздел 3.7 ТЗ).
+"""Testinfra-проверки роли dnsmasq (раздел 3.7 ТЗ, DoD A.6).
 
-Проверяется воспроизведение конфигурации старого сервера (6 директив),
-валидность конфига, привязка к адресу awg0 (а не 0.0.0.0) и фактический
-ответ резолвера. Сеть/апстримы в контейнере недоступны — резолв проверяется
-по локальной записи /etc/hosts. Настройки DNS клиентов роль не меняет
-(проверяется отсутствием артефактов manage-скрипта).
+Проверяется:
+- конфиг рендерится в drop-in /etc/dnsmasq.d/awg-dns.conf (не в /etc/dnsmasq.conf);
+- ровно 6 активных директив старого сервера;
+- дистрибутивный /etc/dnsmasq.conf не содержит активных директив (не перезаписан
+  нашей конфигурацией);
+- объединённый конфиг валиден (systemd-helper checkconfig), сервис активен;
+- резолвер слушает только адрес awg0 (а не 0.0.0.0), отвечает локально;
+- настройки DNS клиентов роль не меняет.
 """
 
-import re
+CONF_PATH = "/etc/dnsmasq.d/awg-dns.conf"
+DISTRO_CONF = "/etc/dnsmasq.conf"
 
 
-def test_dnsmasq_config_installed(host):
-    conf = host.file("/etc/dnsmasq.conf")
+def test_dropin_installed(host):
+    conf = host.file(CONF_PATH)
     assert conf.exists
     assert conf.user == "root"
     assert conf.mode == 0o644
 
 
-def test_dnsmasq_config_reproduces_old_server(host):
-    content = host.file("/etc/dnsmasq.conf").content_string
+def test_dropin_reproduces_old_server(host):
+    content = host.file(CONF_PATH).content_string
     # Ровно шесть активных директив старого сервера.
     active = [
         line
@@ -34,15 +38,30 @@ def test_dnsmasq_config_reproduces_old_server(host):
     assert len(active) == 6, active
 
 
-def test_dnsmasq_config_not_including_dropins(host):
-    # conf-dir не задан: чужие drop-in из /etc/dnsmasq.d не подхватываются,
-    # конфигурация целиком управляется ролью.
-    content = host.file("/etc/dnsmasq.conf").content_string
-    assert not re.search(r"^\s*conf-(dir|file)=", content, re.M)
+def test_role_does_not_write_distro_conf(host):
+    # DoD A.6: дистрибутивный /etc/dnsmasq.conf не должен содержать наших
+    # директив (конфигурация живёт в drop-in).
+    content = host.file(DISTRO_CONF).content_string
+    active = [
+        line
+        for line in content.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert active == [], active
 
 
-def test_dnsmasq_config_valid(host):
-    result = host.run("dnsmasq --test")
+def test_foreign_dropin_does_not_break_service(host):
+    # Чужой безобидный drop-in (без конфликтующих listen/port директив) не
+    # должен ломать сервис: наш drop-in и distro-конфиг остаются валидными.
+    foreign = host.file("/etc/dnsmasq.d/zz-foreign.conf")
+    assert foreign.exists
+    svc = host.service("dnsmasq")
+    assert svc.is_running
+
+
+def test_combined_config_valid(host):
+    # Валидация ровно так, как это делает systemd (ExecStartPre).
+    result = host.run("/usr/share/dnsmasq/systemd-helper checkconfig")
     assert result.rc == 0, result.stderr
 
 

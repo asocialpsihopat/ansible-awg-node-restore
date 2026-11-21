@@ -1,6 +1,8 @@
 ---
 # Роль dnsmasq — DNS для VPN-клиентов (раздел 3.5 ТЗ).
 # Воспроизводит конфигурацию старого сервера; DNS клиентов не меняется.
+# Конфиг рендерится в drop-in /etc/dnsmasq.d/awg-dns.conf (DoD A.6),
+# дистрибутивный /etc/dnsmasq.conf остаётся нетронутым.
 
 - name: Assert — параметры DNS валидны и заданы
   ansible.builtin.assert:
@@ -23,7 +25,125 @@
     name: "{{ dnsmasq_package }}"
     state: present
 
-- name: Развернуть /etc/dnsmasq.conf (6 директив, без drop-in каталогов)
+# --- Миграция legacy /etc/dnsmasq.conf (ДО аудита) ---
+# Прежние версии роли писали 6 директив в /etc/dnsmasq.conf. После перехода
+# на drop-in этот файл надо вернуть к дистрибутивному состоянию (иначе старые
+# директивы задвоятся и «чужими» попадут под аудит ниже). Трогаем файл,
+# только если он «наш» (содержит add-subnet=); чужой конфиг не трогаем — по
+# нему сработает аудит.
+
+- name: Проверить, содержит ли /etc/dnsmasq.conf прежний конфиг роли
+  ansible.builtin.command:
+    cmd: grep -qE '^add-subnet=' /etc/dnsmasq.conf
+  register: dnsmasq_legacy_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  # rc=0 — файл содержит add-subnet= (признак прежнего конфига роли).
+
+- name: Миграция прежнего /etc/dnsmasq.conf (бэкап + дистрибутивный дефолт)
+  when:
+    - dnsmasq_legacy_probe.rc == 0
+    - not dnsmasq_allow_foreign_config | bool
+  block:
+    - name: Сохранить копию прежнего /etc/dnsmasq.conf
+      ansible.builtin.copy:
+        src: /etc/dnsmasq.conf
+        dest: "/etc/dnsmasq.conf.pre-ansible-{{ ansible_date_time.epoch }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
+      changed_when: true
+
+    - name: Восстановить дистрибутивный /etc/dnsmasq.conf (только комментарии)
+      ansible.builtin.copy:
+        content: |
+          # /etc/dnsmasq.conf — дистрибутивный конфиг Debian.
+          # Активной конфигурации нет: настройки VPN-резолвера лежат в
+          # /etc/dnsmasq.d/awg-dns.conf (роль dnsmasq, ТЗ 3.5). Прежняя
+          # версия этого файла сохранена рядом как *.pre-ansible-*.
+        dest: /etc/dnsmasq.conf
+        owner: root
+        group: root
+        mode: "0644"
+      changed_when: true
+
+# --- Pre-flight аудит чужих источников конфигурации (DNS-04) ---
+# listen-address в dnsmasq накапливается: чужой drop-in с listen-address=
+# 0.0.0.0 или dhcp-range сделал бы резолвер открытым, и наш listen-address
+# этого не отменит. Поэтому после миграции проверяем, что чужих активных
+# конфликтующих директив нет (кроме явно разрешённых флагом).
+
+- name: Найти активные директивы в чужих источниках конфигурации
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      {
+        grep -hE '^[[:space:]]*[^#[:space:]]' /etc/dnsmasq.conf 2>/dev/null || true;
+        for f in /etc/dnsmasq.d/*.conf; do
+          [ -e "$f" ] || continue;
+          [ "$f" = "{{ dnsmasq_conf_path }}" ] && continue;
+          grep -hE '^[[:space:]]*[^#[:space:]]' "$f" 2>/dev/null || true;
+        done;
+      } | grep -iE '^[[:space:]]*({{ dnsmasq_conflict_directives }})=' || true
+  args:
+    executable: /bin/bash
+  register: dnsmasq_foreign_active
+  changed_when: false
+  check_mode: false
+  # Обоснование shell: агрегация активных директив из нескольких файлов;
+  # идиоматичного модуля для «сканировать чужие конфиги» нет. bash нужен для
+  # pipefail (risky-shell-pipe). `|| true` на grep — отсутствие файла/совпадений
+  # это проверка, а не ошибка.
+
+- name: Assert — чужие конфликтующие директивы отсутствуют (DNS-04)
+  ansible.builtin.assert:
+    that:
+      - dnsmasq_foreign_active.stdout | trim | length == 0
+    fail_msg: >-
+      Обнаружены чужие активные директивы dnsmasq, конфликтующие с
+      listen-address/port (резолвер может открыться наружу):
+      {{ dnsmasq_foreign_active.stdout | trim }}.
+      Устраните их вручную или, если это осознанно, задайте
+      dnsmasq_allow_foreign_config=true.
+  when: not dnsmasq_allow_foreign_config | bool
+
+# --- resolvconf: не публиковать 127.0.0.1 как системный резолвер ---
+# Если установлен пакет resolvconf, systemd-helper при старте делает
+# `resolvconf -a lo.dnsmasq` → /etc/resolv.conf начинает указывать на
+# 127.0.0.1, а наш dnsmasq слушает только адрес awg0 — DNS хоста ломается.
+# DNSMASQ_EXCEPT="lo" отключает эту публикацию (и добавляет -I lo).
+
+- name: Проверить наличие resolvconf
+  ansible.builtin.stat:
+    path: /sbin/resolvconf
+  register: dnsmasq_resolvconf_present
+  check_mode: false
+
+- name: Отключить публикацию 127.0.0.1 через resolvconf (DNSMASQ_EXCEPT=lo)
+  ansible.builtin.lineinfile:
+    path: /etc/default/dnsmasq
+    regexp: '^DNSMASQ_EXCEPT='
+    line: 'DNSMASQ_EXCEPT="lo"'
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  when: dnsmasq_resolvconf_present.stat.exists
+  notify: Перезапустить dnsmasq
+
+# --- Рендер drop-in и валидация объединённого конфига ---
+
+- name: Создать каталог drop-in /etc/dnsmasq.d
+  ansible.builtin.file:
+    path: "{{ dnsmasq_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Развернуть drop-in awg-dns.conf (6 директив)
   ansible.builtin.template:
     src: dnsmasq.conf.j2
     dest: "{{ dnsmasq_conf_path }}"
@@ -32,12 +152,14 @@
     mode: "0644"
   notify: Перезапустить dnsmasq
 
-- name: Проверить синтаксис конфигурации dnsmasq
+- name: Проверить объединённую конфигурацию dnsmasq (как это делает systemd)
   ansible.builtin.command:
-    cmd: dnsmasq --test
+    cmd: /usr/share/dnsmasq/systemd-helper checkconfig
   register: dnsmasq_config_test
   changed_when: false
-  # Обоснование: dnsmasq --test — штатная проверка конфигурации, модуля нет.
+  # Обоснование: systemd-helper checkconfig — ровно то, что выполняет
+  # ExecStartPre юнита dnsmasq.service (dnsmasq --test -7 CONFIG_DIR ...).
+  # Валидирует объединённый конфиг вместе с drop-in, а не пустой дефолт.
 
 - name: Включить и запустить dnsmasq
   ansible.builtin.systemd:
@@ -53,7 +175,8 @@
   register: dnsmasq_ufw_status
   changed_when: false
   failed_when: dnsmasq_ufw_status.rc not in [0, 1]
-  when: dnsmasq_ufw_enabled | bool and not ansible_check_mode
+  check_mode: false
+  when: dnsmasq_ufw_enabled | bool
   # rc=1 у ufw — «firewall не активен»; правила всё равно можно добавлять.
 
 - name: Разрешить DNS на awg0 (ufw, 53/udp и 53/tcp)
@@ -69,9 +192,9 @@
     - dnsmasq_ufw_enabled | bool
     - not ansible_check_mode
     - ("53/" ~ item) not in dnsmasq_ufw_status.stdout
-  # Обоснование command: ufw не входит в ansible-core, community.general
-  # в зависимостях проекта нет; предварительная проверка ufw status делает
-  # вызов идемпотентным (меняем состояние только при отсутствии правила).
+  # Обоснование command: ufw не входит в ansible-core; предварительная
+  # проверка ufw status делает вызов идемпотентным (меняем только при
+  # отсутствии правила). Переход на community.general.ufw — этап P1.
 
 # --- Проверка фактического сокета (только при существующем awg0) ---
 
@@ -79,16 +202,15 @@
   ansible.builtin.stat:
     path: "/sys/class/net/{{ dnsmasq_awg0_dev }}"
   register: dnsmasq_awg0_link
-  when: not ansible_check_mode
+  check_mode: false
 
 - name: Прочитать слушающие UDP-сокеты
   ansible.builtin.command:
     cmd: ss -lunp
   register: dnsmasq_sockets
   changed_when: false
-  when:
-    - not ansible_check_mode
-    - dnsmasq_awg0_link.stat.exists | default(false)
+  check_mode: false
+  when: dnsmasq_awg0_link.stat.exists
 
 - name: Assert — dnsmasq слушает только адрес awg0 (порт 53)
   ansible.builtin.assert:
@@ -99,6 +221,4 @@
     fail_msg: >-
       dnsmasq слушает не только {{ dnsmasq_listen_address }}:53. Открытый на
       0.0.0.0 резолвер недопустим (проверьте listen-address/bind-dynamic).
-  when:
-    - not ansible_check_mode
-    - dnsmasq_awg0_link.stat.exists | default(false)
+  when: dnsmasq_awg0_link.stat.exists

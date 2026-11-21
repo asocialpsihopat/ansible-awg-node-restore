@@ -41,3 +41,24 @@
       failed_when: >-
         dnsmasq_awg0_addr.rc != 0
         and 'File exists' not in dnsmasq_awg0_addr.stderr
+
+    - name: Каталог drop-in на момент prepare
+      ansible.builtin.file:
+        path: /etc/dnsmasq.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Чужой безобидный drop-in (не конфликтует с listen/port)
+      ansible.builtin.copy:
+        dest: /etc/dnsmasq.d/zz-foreign.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Чужой drop-in (эмуляция libvirt/иных пакетов). Директивы,
+          # конфликтующие с listen-address/port, здесь НЕТ — только
+          # безобидный cache-size. Аудит роли не должен на него падать,
+          # а сервис — оставаться живым.
+          cache-size=1000

@@ -1,5 +1,6 @@
-# /etc/dnsmasq.conf — DNS-форвардер для VPN-клиентов (роль dnsmasq).
-# Воспроизводит конфигурацию старого сервера; ручные правки перезаписываются.
+# /etc/dnsmasq.d/awg-dns.conf — DNS-форвардер для VPN-клиентов (роль dnsmasq).
+# ТЗ 3.5: конфиг живёт в drop-in-каталоге (подключается через CONFIG_DIR),
+# дистрибутивный /etc/dnsmasq.conf не трогается. Ручные правки перезаписываются.
 #
 # no-resolv: не читать /etc/resolv.conf (иначе системный резолвер может
 # подсунуть другой апстрим).
@@ -19,5 +20,5 @@ listen-address={{ dnsmasq_listen_address }}
 bind-dynamic
 
 # EDNS Client Subnet: значение из конфигурации старого сервера (внешний IP
-# выходного узла). Задаётся явно в defaults вместе с IP awg1.
+# выходного узла). Задаётся явно в inventory/vault вместе с IP awg1 (DNS-03).
 add-subnet={{ dnsmasq_add_subnet }}

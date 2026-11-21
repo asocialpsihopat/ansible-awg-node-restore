@@ -8,7 +8,21 @@
 # --- Пакет и сервис ---
 dnsmasq_package: dnsmasq
 dnsmasq_service: dnsmasq
-dnsmasq_conf_path: /etc/dnsmasq.conf
+# ТЗ 3.5 / DoD A.6: конфиг рендерится в drop-in-каталог, а НЕ в /etc/dnsmasq.conf
+# (дистрибутивный файл остаётся нетронутым). Debian-пакет подключает
+# /etc/dnsmasq.d через CONFIG_DIR в /etc/default/dnsmasq, а systemd-helper
+# checkconfig валидирует объединённый конфиг (-7 CONFIG_DIR).
+dnsmasq_conf_dir: /etc/dnsmasq.d
+dnsmasq_conf_path: /etc/dnsmasq.d/awg-dns.conf
+# Безопасность (DNS-04): слушаем ТОЛЬКО адрес awg0. Если в системе есть чужие
+# drop-in/конфиг с конфликтующими директивами (listen-address/port/interface/
+# bind/dhcp-range), listen-address в dnsmasq НАКАПЛИВАЕТСЯ — наш адрес не
+# отменит чужой, и резолвер может открыться наружу. Поэтому по умолчанию роль
+# падает с инструкцией; переопределяется осознанно.
+dnsmasq_allow_foreign_config: false
+# Директивы, конфликтующие с нашей конфигурацией (аудит чужих источников).
+dnsmasq_conflict_directives: >-
+  listen-address|interface|except-interface|bind-dynamic|bind-interfaces|port|dhcp-range|server|resolv-file|no-resolv|add-subnet|conf-file|conf-dir
 
 # --- Сеть ---
 # Слушать только внутренний адрес awg0 (10.13.1.1 в текущем развёртывании).

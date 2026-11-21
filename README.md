@@ -31,7 +31,7 @@
 | `awg_client` | CL-01..05 | Туннель `awg1` из входного конфига, порядок запуска после `awg1` |
 | `warp` | WR-01..04 | Cloudflare WARP (нативный WG, wgcf 2.2.32), BGP-фид antifilter в отдельной таблице |
 | `routing` | RT-01..06, RT-TG-01..04 | Каскад `awg-routing.sh` (селекторы `iif awg0`) + Telegram-маршруты `awg-telegram-route.sh` |
-| `dnsmasq` | DNS-01..05 | Локальный резолвер на адресе `awg0`, воспроизведение существующего конфига |
+| `dnsmasq` | DNS-01..05 | Локальный резолвер на адресе `awg0` (drop-in `/etc/dnsmasq.d/awg-dns.conf`), воспроизведение существующего конфига |
 | `healthcheck` | HC-*, NF-03/07 | Watchdog'и WARP/`awg1` + наблюдаемость BGP с машиночитаемым статусом (`STATUS=...` в journald) |
 | `awgram` | BOT-01..05 | Telegram-бот: upstream `install.sh` v0.13.4 (hardened), восстановление базы |
 
