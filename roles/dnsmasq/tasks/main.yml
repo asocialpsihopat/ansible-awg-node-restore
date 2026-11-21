@@ -200,11 +200,15 @@
   when: dnsmasq_awg0_link.stat.exists
 
 - name: Assert — dnsmasq слушает только адрес awg0 (порт 53)
+  vars:
+    # Точное совпадение адреса:53 как отдельного токена (слово-граница), чтобы
+    # 10.13.1.1:53 не ложно совпал с 10.13.1.10:53 в выводе ss.
+    dnsmasq_listen_token: "{{ dnsmasq_listen_address | regex_escape }}:53"
   ansible.builtin.assert:
     that:
-      - (dnsmasq_listen_address ~ ':53') in dnsmasq_sockets.stdout
-      - "'0.0.0.0:53' not in dnsmasq_sockets.stdout"
-      - "'[::]:53' not in dnsmasq_sockets.stdout"
+      - dnsmasq_sockets.stdout is search('(^|\\s)' ~ dnsmasq_listen_token ~ '(\\s|$)', multiline=True)
+      - dnsmasq_sockets.stdout is not search('0\\.0\\.0\\.0:53(\\s|$)', multiline=True)
+      - dnsmasq_sockets.stdout is not search('\\[::\\]:53(\\s|$)', multiline=True)
     fail_msg: >-
       dnsmasq слушает не только {{ dnsmasq_listen_address }}:53. Открытый на
       0.0.0.0 резолвер недопустим (проверьте listen-address/bind-dynamic).

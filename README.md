@@ -83,9 +83,14 @@ ansible-vault create --vault-password-file ~/secrets/ansible-vpn/vault-pass \
 
 ```bash
 ansible-galaxy collection install -r requirements.yml   # зависимости
-ansible-playbook site.yml --ask-vault-pass              # первый прогон
-ansible-playbook site.yml --ask-vault-pass              # второй: changed=0
+ansible-playbook site.yml --ask-vault-pass              # первый прогон (создаёт артефакты)
+ansible-playbook site.yml --ask-vault-pass              # второй: changed=0 (кроме таймеров)
 ```
+
+Примечание: `changed=0` относится к **повторному** прогону на уже
+сконфигурированном хосте. Первый прогон закономерно даёт `changed>0` (создаёт
+интерфейсы, файлы, правила); отдельные задачи (старт таймеров, oneshot-юниты)
+рапортуют `changed` и на повторном прогоне — это ожидаемо.
 
 Ключевые настраиваемые переменные (все с комментариями в
 `group_vars/all/main.yml`):

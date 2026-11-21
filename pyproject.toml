@@ -1,0 +1,7 @@
+[tool.pytest.ini_options]
+# Конфигурация pytest для юнит-тестов репозитория (tests/).
+# Запуск: pytest tests/ (или .venv/bin/pytest tests/).
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+addopts = "-ra"

@@ -70,6 +70,3 @@ warp_bird_service: bird
 # Ожидание Established при первом запуске (BGP-сессия поднимается не сразу).
 warp_bird_wait_retries: 6
 warp_bird_wait_delay_sec: 10
-
-# Основной провайдер entry-сервера.
-warp_main_dev: "{{ routing_main_dev | default('eth0') }}"

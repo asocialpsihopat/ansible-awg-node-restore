@@ -34,8 +34,7 @@
 - name: Assert — в конфиге awg1 присутствует Table = off (CL-02)
   ansible.builtin.assert:
     that: >-
-      awg_client_conf_content
-      | regex_findall('^Table\s*=\s*off', multiline=True) | length > 0
+      awg_client_conf_content is search('^Table\s*=\s*off', multiline=True)
     fail_msg: >-
       В {{ awg_client_conf_src }} нет Table = off: без изоляции от policy-routing
       маршруты туннеля перезапишут правила роли routing (ТЗ CL-02). Добавьте
@@ -58,7 +57,7 @@
 - name: Фиксация — IP endpoint AWG1 (литерал без DNS-резолва)
   ansible.builtin.set_fact:
     awg1_endpoint_ip: "{{ awg_client_endpoint_host }}"
-  when: awg_client_endpoint_host | regex_findall('^\d+\.\d+\.\d+\.\d+$') | length > 0
+  when: awg_client_endpoint_host is match('^\d+\.\d+\.\d+\.\d+$')
 
 - name: Разрешить endpoint-домен в IP (критично для защиты от петли CL-05/RT-06)
   ansible.builtin.command:
