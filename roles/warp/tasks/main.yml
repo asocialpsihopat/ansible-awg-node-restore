@@ -98,6 +98,9 @@
   ansible.builtin.slurp:
     src: "{{ warp_wgcf_profile }}"
   register: warp_wgcf_profile_slurp
+  no_log: true
+  # no_log: профиль wgcf содержит приватный ключ WARP; при -vvv он не должен
+  # попасть в лог (NF-02).
 
 - name: Разобрать профиль wgcf (только IPv4-адрес, ключи)
   ansible.builtin.set_fact:
@@ -113,6 +116,8 @@
     warp_profile_allowed_ips: >-
       {{ warp_wgcf_profile_slurp.content | b64decode
          | regex_findall('^AllowedIPs\s*=\s*(.+)$', multiline=True) | first | default('') }}
+  no_log: true
+  # no_log: набор фактов содержит приватный ключ WARP (NF-02).
 
 - name: Assert — профиль wgcf содержит необходимые значения
   ansible.builtin.assert:

@@ -105,6 +105,8 @@
       ansible.builtin.slurp:
         src: "{{ awg_client_conf_dest }}"
       register: awg_client_conf_deployed
+      no_log: true
+      # no_log: awg1.conf содержит приватный ключ (NF-02).
 
     - name: Параметры развёрнутого конфига awg1
       ansible.builtin.stat:
