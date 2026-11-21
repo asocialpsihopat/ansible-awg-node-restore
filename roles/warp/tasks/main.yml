@@ -38,7 +38,9 @@
     cmd: sysctl -n net.ipv4.ip_forward
   register: warp_sysctl_ip_forward
   # Обоснование: чтение значения ядра, идиоматичного модуля нет.
+  # check_mode: false — значение нужно assert'у ниже и в --check.
   changed_when: false
+  check_mode: false
 
 - name: Assert — форвардинг включён (иначе каскад не работает)
   ansible.builtin.assert:

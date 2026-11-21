@@ -120,8 +120,10 @@
       # Обоснование command: модуля для чтения policy-routing нет (ни в core,
       # ни в community.general); команда ничего не меняет — changed_when: false
       # корректен, это запрос состояния, а не маскировка ошибки.
+      # check_mode: false — register читается в when ниже и в --check.
       ansible.builtin.command: ip rule show
       changed_when: false
+      check_mode: false
       register: routing_telegram_rules_out
 
     - name: Удалить правило Telegram
@@ -138,6 +140,7 @@
       # сообщением об отсутствии FIB-таблицы, любой другой код = падение.
       ansible.builtin.command: ip route show table {{ routing_telegram_table }}
       changed_when: false
+      check_mode: false
       register: routing_telegram_routes_out
       failed_when: >-
         routing_telegram_routes_out.rc != 0

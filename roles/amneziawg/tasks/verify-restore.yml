@@ -23,6 +23,8 @@
     cmd: "tar -tzf {{ amneziawg_backup_remote }}"
   register: amneziawg_backup_members
   changed_when: false
+  check_mode: false
+  # check_mode: false — read-only список членов нужен assert'у ниже и в --check.
 
 - name: Выбрать точный путь серверного конфига (server/<basename>)
   # Точное совпадение пути, а не wildcard: клиент с именем awg0 не должен

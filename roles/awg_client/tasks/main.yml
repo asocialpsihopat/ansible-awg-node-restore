@@ -65,8 +65,11 @@
     cmd: getent hosts {{ awg_client_endpoint_host }}
   register: awg_client_endpoint_resolve
   # Обоснование: команда только читает DNS.
+  # check_mode: false — в --check значение нужно для защиты от петли (RT-06),
+  # иначе set_fact ниже прочитает пустой .stdout.
   changed_when: false
   failed_when: awg_client_endpoint_resolve.rc != 0
+  check_mode: false
   when: awg1_endpoint_ip | default('') | length == 0
 
 - name: Фиксация — IP endpoint AWG1 (из DNS-резолва)
