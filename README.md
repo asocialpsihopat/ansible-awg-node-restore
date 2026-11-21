@@ -5,8 +5,8 @@
 поднимает:
 
 - **AmneziaWG-сервер `awg0`** — обфусцированный WireGuard-сервер для клиентов
-  (установщик bivlked, восстановление из бэкапа с побайтовой верификацией
-  параметров обфускации);
+  (установщик bivlked, восстановление из бэкапа с проверкой применённого
+  конфига);
 - **клиентский туннель `awg1`** — исходящий канал до зарубежного сервера;
 - **Cloudflare WARP** (`warp`) — выход для российского трафика;
 - **каскадную маршрутизацию**: РФ-трафик клиентов → WARP, НЕ-РФ → `awg1`,
@@ -27,7 +27,7 @@
 
 | Роль | Требования ТЗ | Назначение |
 |---|---|---|
-| `amneziawg` | AWG-01..06 | Установка bivlked, восстановление `awg0` из бэкапа, верификация обфускации |
+| `amneziawg` | AWG-01..06 | Установка bivlked, восстановление `awg0` из бэкапа, проверка применённого бэкапа (sha256) |
 | `awg_client` | CL-01..05 | Туннель `awg1` из входного конфига, порядок запуска после `awg1` |
 | `warp` | WR-01..04 | Cloudflare WARP (нативный WG, wgcf 2.2.32), BGP-фид antifilter в отдельной таблице |
 | `routing` | RT-01..06, RT-TG-01..04 | Каскад `awg-routing.sh` (селекторы `iif awg0`) + Telegram-маршруты `awg-telegram-route.sh` |
@@ -55,18 +55,20 @@ ln -s ~/secrets/ansible-vpn/awgram.db        files/awgram.db   # опциона�
 
 ### 2. Vault-секреты
 
-Структура `group_vars/all/vault.yml` — в [`vault.yml.example`](vault.yml.example):
-эталон обфускации (`expected_obfuscation`), токен бота
-(`awgram_telegram_bot_token`), ID администратора (`awgram_admin_id`).
+Структура `group_vars/all/vault.yml` — в
+[`vault.yml.example`](group_vars/all/vault.yml.example): токен бота
+(`awgram_telegram_bot_token`) и ID администратора (`awgram_admin_id`).
+Входные артефакты (`awg1.conf`, бэкап `awg0`, база бота) в vault не кладутся —
+они хранятся вне репозитория и подключаются симлинками (см. выше и
+[`files/README.md`](files/README.md)).
 
 ```bash
 ansible-vault create --vault-password-file ~/secrets/ansible-vpn/vault-pass \
   group_vars/all/vault.yml
 ```
 
-Эталон обфускации можно не задавать — роль `amneziawg` извлечёт его из бэкапа
-автоматически; явное значение предпочтительнее (расхождение ловится до
-перезаписи конфига).
+Восстановление `awg0` не требует эталона обфускации в vault: роль проверяет,
+что `restore` применил `server/awg0.conf` из бэкапа без изменений (sha256).
 
 ### 3. Инвентарь
 
@@ -118,7 +120,7 @@ molecule test -s dnsmasq
 molecule test -s healthcheck        # WARP/awg1/BGP-наблюдаемость (20 проверок)
 molecule test -s awgram
 
-pytest tests/                       # юнит-тесты (пиннинг, AWG-05, секреты, провижининг)
+pytest tests/                       # юнит-тесты (пиннинг, проверка restore, секреты, провижининг)
 ansible-lint site.yml roles/        # профиль production
 yamllint .
 ansible-playbook site.yml --syntax-check
@@ -136,8 +138,9 @@ pre-commit run --all-files          # все ворота разом
 невозможен: установка bivlked требует модулей ядра AmneziaWG и перезагрузок,
 в контейнере это не воспроизводится. Покрытие роли — линтинг,
 `--check`-режим на живом сервере (где применимо) и юнит-тесты критической
-логики (`tests/test_obf_verification.py` — побайтовая верификация
-обфускации AWG-05). Это задокументированное ограничение ТЗ (раздел 7),
+логики (`tests/test_restore_verification.py` — проверка того, что `restore`
+применил серверный конфиг из бэкапа без изменений). Это задокументированное
+ограничение ТЗ (раздел 7),
 не пробел в тестах.
 
 ## Acceptance-чеклист (ТЗ, раздел 6)
@@ -145,7 +148,7 @@ pre-commit run --all-files          # все ворота разом
 | # | Критерий | Покрытие |
 |---|---|---|
 | 1 | Чистая установка: `awg show` показывает `awg0` и `awg1`; сервисы активны | вручную на VPS |
-| 2 | Обфускация побайтово совпадает с эталоном после restore | автоматически (`tests/test_obf_verification.py`) + вручную п.1 |
+| 2 | `restore` применил `server/awg0.conf` без изменений (sha256); клиент подключается | автоматически (`tests/test_restore_verification.py`) + вручную п.1 |
 | 3 | Норма маршрутизации: НЕ-РФ → `awg1` (зарубежный IP), РФ → WARP | вручную на VPS (`curl ifconfig.me`, `traceroute`) |
 | 4 | Сбой WARP → немедленный fallback РФ-трафика на `awg1`; возврат при восстановлении | molecule `healthcheck` (симуляция) + вручную |
 | 5 | Сбой AWG1 → watchdog с экспоненциальной задержкой, автоподъём | molecule `healthcheck` + вручную |

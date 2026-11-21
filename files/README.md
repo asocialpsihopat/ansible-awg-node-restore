@@ -9,14 +9,34 @@
 | `awg1.conf` | Статический конфиг клиента `awg1` с приватным ключом | `~/secrets/ansible-vpn/awg1.conf` |
 | `awgram.db` | Опциональный бэкап SQLite-базы бота | `~/secrets/ansible-vpn/awgram.db` |
 
-Создание симлинков (один раз):
+## Как подготовить артефакты (миграция со старого сервера)
 
-```bash
-ln -s ~/secrets/ansible-vpn/awg-backup.tar.gz files/awg-backup.tar.gz
-ln -s ~/secrets/ansible-vpn/awg1.conf files/awg1.conf
-ln -s ~/secrets/ansible-vpn/awgram.db  files/awgram.db
-```
+1. На старом сервере снять бэкап штатной утилитой установщика bivlked
+   (`manage_amneziawg.sh` → backup) и убедиться, что архив не пуст.
+2. Скопировать на контроллер:
+
+   ```bash
+   mkdir -p ~/secrets/ansible-vpn
+   chmod 700 ~/secrets/ansible-vpn
+   scp root@OLD_SERVER:/root/awg/backups/<backup>.tar.gz \
+       ~/secrets/ansible-vpn/awg-backup.tar.gz
+   scp root@OLD_SERVER:/etc/amnezia/amneziawg/awg1.conf \
+       ~/secrets/ansible-vpn/awg1.conf
+   chmod 600 ~/secrets/ansible-vpn/awg-backup.tar.gz \
+             ~/secrets/ansible-vpn/awg1.conf
+   ```
+3. Создать симлинки (один раз):
+
+   ```bash
+   ln -s ~/secrets/ansible-vpn/awg-backup.tar.gz files/awg-backup.tar.gz
+   ln -s ~/secrets/ansible-vpn/awg1.conf        files/awg1.conf
+   ln -s ~/secrets/ansible-vpn/awgram.db        files/awgram.db
+   ```
 
 Права на каталог `~/secrets/ansible-vpn/`: `0700`, на файлы: `0600`.
 Плейбук проверяет наличие артефактов через `assert` и падает с понятным
 сообщением, если симлинки не созданы.
+
+`ansible-vault` для этих файлов **не требуется**: они не попадают в git.
+Vault используется только для значений, которые нужны как переменные
+(токен бота, admin ID) — см. `group_vars/all/vault.yml.example`.

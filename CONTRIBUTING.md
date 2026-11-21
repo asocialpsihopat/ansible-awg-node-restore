@@ -23,7 +23,7 @@ gitleaks в `.pre-commit-config.yaml` — обоснование в коммен
 
 | Путь (в репо) | Что содержит | Где хранится реально | Защита |
 |---|---|---|---|
-| `group_vars/all/vault.yml` | Эталон обфускации awg0, токен бота, admin ID | вне репо, `~/secrets/ansible-vpn/` → симлинк | ansible-vault, `.gitignore` |
+| `group_vars/all/vault.yml` | Токен бота, admin ID | вне репо, `~/secrets/ansible-vpn/` → симлинк | ansible-vault, `.gitignore` |
 | `files/awg-backup.tar.gz` | Бэкап awg0: клиентские ключи, параметры обфускации | `~/secrets/ansible-vpn/awg-backup.tar.gz` → симлинк | `.gitignore`, права `0600` |
 | `files/awg1.conf` | Приватный ключ awg1 | `~/secrets/ansible-vpn/awg1.conf` → симлинк | `.gitignore`, права `0600` |
 | `files/awgram.db` | База бота | `~/secrets/ansible-vpn/awgram.db` → симлинк | `.gitignore` |
@@ -31,6 +31,16 @@ gitleaks в `.pre-commit-config.yaml` — обоснование в коммен
 | `inventory.local.ini` | Реальный адрес/пользователь VPS, `awg1_internal_ip`, `dnsmasq_add_subnet` | локально | `.gitignore` |
 | `dnsmasq/dnsmasq.conf` (в secrets) | Эталон конфигурации резолвера старого VPS | `~/secrets/ansible-vpn/dnsmasq/dnsmasq.conf` | вне репо; роль шаблонизирует 6 директив, файл не копируется |
 | `.venv/` | Окружение (не секрет, но мусор) | локально | `.gitignore` |
+
+**Политика: почему артефакты не в vault.** В vault попадают только значения,
+которые нужны как переменные плейбука (токен бота, admin ID). Крупные входные
+артефакты — бэкап `awg0` и конфиг `awg1` — хранятся вне репозитория с правами
+`0600` и подключаются симлинками. Причины: `ansible-vault` не убирает плейнтекст
+с диска (для `restore` всё равно нужен расшифрованный архив), шифрование tar
+раздувает репозиторий и даёт бинарные диффы, а от случайного коммита артефакты
+защищены `.gitignore`, `git check-ignore` в `tests/test_secrets.py` и
+pre-commit. Политика основана на эргономике и воспроизводимости, а не на оценке
+чувствительности: бэкап `awg0` содержит больше ключей, чем `awg1.conf`.
 
 **Правило:** при добавлении нового чувствительного пути — обновить `.gitignore`
 И эту таблицу **в том же коммите**, затем `pytest tests/test_secrets.py`.
@@ -40,7 +50,7 @@ gitleaks в `.pre-commit-config.yaml` — обоснование в коммен
 ```bash
 pre-commit run --all-files     # yamllint, ansible-lint, gitleaks, detect-secrets, pytest-секреты
 molecule test -s <роль>        # затронутые роли
-pytest tests/                  # юнит-тесты (пиннинг, AWG-05, секреты, провижининг)
+pytest tests/                  # юнит-тесты (пиннинг, проверка restore, секреты, провижининг)
 ansible-playbook site.yml --syntax-check
 ```
 
