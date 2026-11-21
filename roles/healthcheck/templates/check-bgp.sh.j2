@@ -20,7 +20,6 @@ HC_ENV="${HC_ENV:-/etc/default/awg-health}"
 [ -r "$HC_ENV" ] && . "$HC_ENV"
 
 LOG_FILE="${LOG_FILE:-{{ healthcheck_bgp_log }}}"
-HC_PRI=info
 . "{{ healthcheck_lib_dir }}/common.sh"
 
 load_config
@@ -67,7 +66,6 @@ if [ "$state" = "established" ] && [ "$routes" -ge "$min_routes" ]; then
 fi
 
 # Деградация: exit 1 для алертов. BIRD не трогаем.
-HC_PRI=warning
 hc_prom_write bgp 0
 hc_log degraded bgp state="$state" routes="$routes" min_routes="$min_routes"
 exit 1

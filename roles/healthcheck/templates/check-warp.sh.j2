@@ -21,7 +21,6 @@ HC_ENV="${HC_ENV:-/etc/default/awg-health}"
 [ -r "$HC_ENV" ] && . "$HC_ENV"
 
 LOG_FILE="${LOG_FILE:-/var/log/awg-watchdog-warp.log}"
-HC_PRI=info
 . "{{ healthcheck_lib_dir }}/common.sh"
 
 load_config

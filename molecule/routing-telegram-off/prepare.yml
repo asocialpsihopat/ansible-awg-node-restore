@@ -1,7 +1,9 @@
 ---
-# Подготовка контейнера: dummy-интерфейс awg1 (имитация туннеля), как в
-# основном сценарии routing. Сама опция Telegram выключена — проверяется,
-# что роль НЕ создаёт артефакты и не зависит от состояния интерфейса.
+# Подготовка контейнера для проверки ОЧИСТКИ при отключении Telegram (RT-TG-01).
+# Сначала поднимаем dummy-интерфейсы и кладём оффлайн-фикстуру CIDR, затем
+# применяем роль routing с ВКЛЮЧЁННОЙ опцией Telegram — чтобы в контейнере
+# реально появились юниты/drop-in/скрипт/правило/таблица. Converge
+# (awg_telegram_route_enabled: false) обязан их убрать.
 - name: Подготовка
   hosts: all
   tasks:
@@ -26,3 +28,31 @@
       # Обоснование: установка up на уже поднятый линк ничего не меняет —
       # команда по природе идемпотентна, changed=True от ansible лжив.
       changed_when: false
+
+    # Оффлайн-фикстура CIDR (как в основном сценарии routing) — до include_role,
+    # т.к. скрипт Telegram читает её при первом запуске.
+    - name: Каталог тестовых фикстур (Telegram CIDR)
+      ansible.builtin.file:
+        path: /usr/share/awg-test
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Скопировать фикстуру списка CIDR Telegram
+      ansible.builtin.copy:
+        src: ../routing/files/telegram-cidr.txt
+        dest: /usr/share/awg-test/telegram-cidr.txt
+        owner: root
+        group: root
+        mode: "0644"
+
+    # Применить роль с ВКЛЮЧЁННЫМ Telegram (создать артефакты для последующей
+    # очистки в converge). routing_telegram_enabled — внутренняя переменная роли
+    # (по умолчанию "{{ awg_telegram_route_enabled | default(true) }}").
+    - name: Применить routing с включённым Telegram (создать артефакты)
+      ansible.builtin.include_role:
+        name: routing
+      vars:
+        routing_telegram_enabled: true
+        routing_telegram_cidr_url: file:///usr/share/awg-test/telegram-cidr.txt
