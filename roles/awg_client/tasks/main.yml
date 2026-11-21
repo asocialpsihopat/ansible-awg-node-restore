@@ -18,15 +18,18 @@
       ~/secrets/ansible-vpn/awg1.conf (см. files/README.md).
 
 - name: Прочитать исходный конфиг awg1
+  # no_log: содержимое — приватный ключ; при -vvv он не должен попасть в лог.
   ansible.builtin.slurp:
     src: "{{ awg_client_conf_src }}"
   delegate_to: localhost
   become: false
   register: awg_client_conf_src_slurp
+  no_log: true
 
 - name: Фиксация — содержимое исходного конфига awg1
   ansible.builtin.set_fact:
     awg_client_conf_content: "{{ awg_client_conf_src_slurp.content | b64decode }}"
+  no_log: true
 
 - name: Assert — в конфиге awg1 присутствует Table = off (CL-02)
   ansible.builtin.assert:
@@ -86,14 +89,13 @@
     group: root
     mode: "0755"
 
-- name: "Развернуть конфиг awg1 (CL-01: расшифровка vault при необходимости, права 600)"
+- name: "Развернуть конфиг awg1 (CL-01: из защищённого источника, права 600)"
   ansible.builtin.copy:
     src: "{{ awg_client_conf_src }}"
     dest: "{{ awg_client_conf_dest }}"
     owner: root
     group: root
     mode: "{{ awg_client_conf_mode }}"
-    decrypt: "{{ awg_client_conf_vault | bool }}"
   notify: Перезапустить awg-quick@awg1
 
 - name: Проверить развёрнутый конфиг awg1 (CL-01/CL-02)

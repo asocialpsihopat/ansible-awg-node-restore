@@ -1,12 +1,11 @@
 ---
 # Роль awg_client — исходящий туннель awg1 (ТЗ 3.2, CL-01..CL-05, DoD A.2).
 
-# Конфиг-источник: симлинк files/awg1.conf → ~/secrets/ansible-vpn/awg1.conf.
-# Файл может быть зашифрован ansible-vault: модуль copy НЕ расшифровывает
-# файлы автоматически (это делает lookup/vars), поэтому расшифровка включается
-# явно — awg_client_conf_vault: true и запуск плейбука с vault-паролем
-# (--ask-vault-pass / --vault-password-file). Для обычного файла — false.
-awg_client_conf_vault: false
+# Конфиг-источник: симлинк files/awg1.conf → ~/secrets/ansible-vpn/awg1.conf
+# (workflow: scp со старого сервера, chmod 600, см. files/README.md).
+# Секрет вне репозитория: в git не попадает (.gitignore + tests/test_secrets.py).
+# ansible-vault для awg1 не требуется; при необходимости — отдельный этап
+# (lookup('ansible.builtin.unvault') + no_log), текущий флаг не полуреализуем.
 awg_client_conf_src: "{{ playbook_dir }}/files/awg1.conf"
 awg_client_conf_dir: /etc/amnezia/amneziawg
 awg_client_conf_dest: /etc/amnezia/amneziawg/awg1.conf
