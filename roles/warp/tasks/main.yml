@@ -20,18 +20,24 @@
     state: present
 
 # --- Форвардинг и rp_filter (каскад) ---
-
-- name: Развернуть sysctl каскада ({{ warp_sysctl_path }})
-  ansible.builtin.template:
-    src: sysctl-awg-cascade.conf.j2
-    dest: "{{ warp_sysctl_path }}"
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Применить sysctl каскада
-
-- name: Применить sysctl до проверки значений
-  ansible.builtin.meta: flush_handlers
+# ansible.posix.sysctl пишет ключ в {{ warp_sysctl_path }} и применяет его
+# (reload), идемпотентно. Заменяет прежний шаблон + `sysctl --system` handler.
+- name: Применить sysctl каскада ({{ warp_sysctl_path }})
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    sysctl_file: "{{ warp_sysctl_path }}"
+    reload: true
+    state: present
+  loop:
+    - name: net.ipv4.ip_forward
+      value: "1"
+    - name: net.ipv4.conf.all.rp_filter
+      value: "2"
+    - name: net.ipv4.conf.default.rp_filter
+      value: "2"
+  loop_control:
+    label: "{{ item.name }}"
 
 - name: Прочитать net.ipv4.ip_forward
   ansible.builtin.command:

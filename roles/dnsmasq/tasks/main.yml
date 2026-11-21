@@ -169,32 +169,19 @@
 
 # --- Firewall: 53 только на awg0 ---
 
-- name: Прочитать правила ufw (только чтение)
-  ansible.builtin.command:
-    cmd: ufw status
-  register: dnsmasq_ufw_status
-  changed_when: false
-  failed_when: dnsmasq_ufw_status.rc not in [0, 1]
-  check_mode: false
-  when: dnsmasq_ufw_enabled | bool
-  # rc=1 у ufw — «firewall не активен»; правила всё равно можно добавлять.
-
 - name: Разрешить DNS на awg0 (ufw, 53/udp и 53/tcp)
-  ansible.builtin.command:
-    cmd: >-
-      ufw allow in on {{ dnsmasq_awg0_dev }} to any port 53 proto {{ item }}
-  register: dnsmasq_ufw_rule
-  changed_when: dnsmasq_ufw_rule.rc == 0
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: "{{ dnsmasq_awg0_dev }}"
+    to_port: "53"
+    proto: "{{ item }}"
   loop:
     - udp
     - tcp
-  when:
-    - dnsmasq_ufw_enabled | bool
-    - not ansible_check_mode
-    - ("53/" ~ item) not in dnsmasq_ufw_status.stdout
-  # Обоснование command: ufw не входит в ansible-core; предварительная
-  # проверка ufw status делает вызов идемпотентным (меняем только при
-  # отсутствии правила). Переход на community.general.ufw — этап P1.
+  when: dnsmasq_ufw_enabled | bool
+  # Модуль community.general.ufw идемпотентен сам (сверяет правила),
+  # поэтому предварительный `ufw status` больше не нужен.
 
 # --- Проверка фактического сокета (только при существующем awg0) ---
 

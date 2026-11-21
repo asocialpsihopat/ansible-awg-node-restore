@@ -1,9 +1,14 @@
 ---
-# Ansible-коллекции проекта. Системный пакет ansible (Debian 13) уже включает
-# community.general; community.docker нужен Molecule-драйверу Docker.
+# Ansible-коллекции проекта. Версии зафиксированы (точный пин), чтобы установка
+# была воспроизводимой; обновление — осознанная правка версии + повторный прогон
+# ворот и molecule. Системный пакет ansible (Debian 13) уже включает
+# community.general; community.docker нужен Molecule-драйверу Docker,
+# ansible.posix — модуль sysctl (роль warp).
 # Установка: ansible-galaxy collection install -r requirements.yml
 collections:
-  - name: community.docker
-    version: ">=4.0.0"
+  - name: community.general
+    version: "11.2.1"
   - name: ansible.posix
-    version: ">=2.0.0"
+    version: "2.2.2"
+  - name: community.docker
+    version: "5.4.0"
