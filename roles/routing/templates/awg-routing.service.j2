@@ -8,10 +8,10 @@ Wants=network-online.target awg-quick@awg1.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# setup создаёт базу (default в таблице awg1, защита от петли), warp —
-# стартовый режим РФ->WARP (RT-01); fallback подключает healthcheck при сбоях.
+# setup создаёт базу (default в таблице awg1, защита от петли) и при отсутствии
+# состояния (после загрузки) включает безопасный fallback РФ→awg1 (RT-02);
+# режим warp поднимает healthcheck при первом успешном пинге WARP (HC-W4).
 ExecStart=/usr/local/bin/awg-routing.sh setup
-ExecStart=/usr/local/bin/awg-routing.sh warp
 
 [Install]
 WantedBy=multi-user.target

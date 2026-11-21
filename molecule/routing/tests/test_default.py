@@ -127,6 +127,41 @@ def test_setup_is_idempotent_no_duplicate_rules(host):
     assert count_after == count_before == 1, "setup создаёт дубликаты ip rule"
 
 
+def test_unit_has_no_forced_warp_execstart(host):
+    # P0-4: юнит не должен безусловно включать warp при старте/рестарте —
+    # это сбрасывало активный fallback и уводило РФ-трафик в blackhole.
+    unit = host.file("/etc/systemd/system/awg-routing.service").content_string
+    execstarts = [
+        line for line in unit.splitlines()
+        if line.startswith("ExecStart=")
+    ]
+    assert any("awg-routing.sh setup" in line for line in execstarts), execstarts
+    assert not any(
+        re.search(r"awg-routing\.sh\s+warp", line) for line in execstarts
+    ), f"ExecStart ... warp остался в юните: {execstarts}"
+
+
+def test_setup_after_boot_defaults_to_fallback(host):
+    # P0-4 (safe fallback): без состояния (после загрузки) setup переводит
+    # РФ-правило на awg1, а не на WARP.
+    host.run("rm -f /run/awg-routing.state")
+    result = host.run("/usr/local/bin/awg-routing.sh setup")
+    assert result.rc == 0, result.stderr
+    assert re.search(r"^20000:.*iif awg0 lookup 101", _rules(host), re.M), _rules(host)
+    state = host.file("/run/awg-routing.state")
+    assert "mode fallback" in state.content_string
+
+
+def test_setup_preserves_existing_mode(host):
+    # P0-4: при наличии состояния (обычный restart) setup не дёргает режим.
+    host.run("/usr/local/bin/awg-routing.sh warp")
+    result = host.run("/usr/local/bin/awg-routing.sh setup")
+    assert result.rc == 0, result.stderr
+    assert re.search(r"^20000:.*lookup 10003", _rules(host), re.M), _rules(host)
+    state = host.file("/run/awg-routing.state")
+    assert "mode warp" in state.content_string
+
+
 def test_warp_mode_points_rf_to_bgp_table(host):
     result = host.run("/usr/local/bin/awg-routing.sh warp")
     assert result.rc == 0, result.stderr

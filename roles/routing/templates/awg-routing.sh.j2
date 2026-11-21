@@ -4,7 +4,9 @@
 # Контракт:
 #   setup     — идемпотентная база: правило endpoint→main, правило «трафик
 #               клиентов (iif awg0) → awg1», default в таблице awg1,
-#               NAT/FORWARD для awg1. Режим РФ не трогает.
+#               NAT/FORWARD для awg1. Режим РФ: при отсутствии состояния
+#               (после загрузки) — безопасный fallback (RT-02); при наличии
+#               состояния — текущий режим сохраняется.
 #   warp      — РФ-трафик клиентов → таблица BGP-фида (через WARP).      RT-01
 #   fallback  — РФ-трафик клиентов → таблица awg1 (немедленный fallback;  RT-02
 #               вызывается healthcheck при сбое WARP).
@@ -177,7 +179,17 @@ do_setup() {
 
     apply_forwarding
 
-    log ok mode="$(current_mode)" action=setup
+    # RT-02 (safe fallback): после загрузки состояние режима отсутствует
+    # (/run не персистентен). В этом случае РФ-трафик сразу уходит на awg1
+    # (fallback), а не на WARP — иначе при мёртвом WARP и заполненной таблице
+    # BGP-фида РФ-трафик попал бы в blackhole до первого тика watchdog.
+    # Если состояние есть (обычный restart на работающей системе) — режим РФ
+    # сохраняем, чтобы правка скрипта/env/юнита не дёргала активный режим.
+    if [ ! -r "$STATE_PATH" ]; then
+        set_rf_mode "$TABLE_AWG1" fallback
+    else
+        log ok mode="$(current_mode)" action=setup
+    fi
 }
 
 set_rf_mode() {
