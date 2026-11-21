@@ -4,7 +4,7 @@
 - name: Assert — задан внутренний IP AWG1 для health-check
   ansible.builtin.assert:
     that:
-      - awg1_internal_ip | length > 0
+      - awg1_internal_ip | default('') | length > 0
     fail_msg: >-
       Не задан awg1_internal_ip (внутренний адрес удалённого AWG1-сервера в
       group_vars) — критерий HC-A2 (ping -I awg1) нереализуем.
@@ -114,9 +114,8 @@
     group: root
     mode: "0644"
 
-- name: Systemd daemon-reload
-  ansible.builtin.systemd:
-    daemon_reload: true
+- name: Применить отложенные handler'ы (daemon-reload таймеров) до старта
+  ansible.builtin.meta: flush_handlers
 
 - name: Включить и запустить таймеры health-check
   ansible.builtin.systemd:

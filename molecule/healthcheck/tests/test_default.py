@@ -198,7 +198,7 @@ def test_awg1_healthy_returns_zero(host, clean_state):
 
 def test_awg1_failure_restarts_with_backoff(host, clean_state):
     # HC-A4: экспоненциальная задержка 1, 2, 4, ... до 5 минут; попытки не
-    # прекращаются. Первая неудача — рестарт сразу (delay=60 с, прошло > 60 с).
+    # прекращаются. Первая неудача — рестарт сразу (delay=1 с, прошло > 1 с).
     # Полный сбой: ping fail И handshake устаревший (иначе «или»-критерий живости).
     _set_ping_mode(host, "fail")
     _sh(host, "echo stale > /tmp/fake-wg-mode")
@@ -212,6 +212,21 @@ def test_awg1_failure_restarts_with_backoff(host, clean_state):
     second = _sh(host, "/usr/local/bin/check-awg1.sh")
     assert second.rc == 1
     assert "action=waiting" in second.stdout
+
+
+def test_awg1_backoff_overflow_is_capped(host, clean_state):
+    # P1-3: при большом числе неудач задержка не должна переполнять bash int64
+    # и уходить в отрицательные значения. Потолок — AWG1_BACKOFF_MAX_SEC (300).
+    _set_ping_mode(host, "fail")
+    _sh(host, "echo stale > /tmp/fake-wg-mode")
+    # Счётчик 100 неудач и «давно прошедший» последний рестарт: следующий
+    # прогон логгирует backoff=300 (потолок), а не отрицательное число.
+    _sh(host, "echo 100 > /var/lib/awg-health/awg1-fails")
+    _sh(host, "echo 0 > /var/lib/awg-health/awg1-last-restart-ts")
+    result = _sh(host, "/usr/local/bin/check-awg1.sh")
+    assert result.rc == 1
+    assert "backoff=300" in result.stdout, result.stdout
+    assert "-" not in result.stdout.split("backoff=")[1].split()[0]
 
 
 def test_awg1_handshake_fresh_counts_as_alive(host, clean_state):

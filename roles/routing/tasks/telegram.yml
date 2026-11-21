@@ -85,9 +85,8 @@
         mode: "0644"
       notify: Перечитать юниты systemd
 
-    - name: Systemd daemon-reload после обновления юнитов
-      ansible.builtin.systemd:
-        daemon_reload: true
+    - name: Применить отложенные handler'ы (daemon-reload) до старта таймера
+      ansible.builtin.meta: flush_handlers
 
     - name: Запустить awg-telegram-route.service (применить маршруты сейчас)
       # Юнит статический (запускается таймером и ExecStartPost), поэтому
@@ -163,7 +162,7 @@
         - "{{ routing_telegram_script_path }}"
         - "{{ routing_telegram_env_path }}"
         - "{{ routing_telegram_state_dir }}"
+      notify: Перечитать юниты systemd
 
-    - name: Systemd daemon-reload после удаления юнитов
-      ansible.builtin.systemd:
-        daemon_reload: true
+    - name: Применить отложенные handler'ы (daemon-reload) после удаления юнитов
+      ansible.builtin.meta: flush_handlers

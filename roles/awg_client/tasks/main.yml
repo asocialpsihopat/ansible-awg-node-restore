@@ -143,9 +143,8 @@
     mode: "0644"
   notify: Systemd daemon-reload
 
-- name: Systemd daemon-reload
-  ansible.builtin.systemd:
-    daemon_reload: true
+- name: Применить отложенные handler'ы (daemon-reload) до старта сервиса
+  ansible.builtin.meta: flush_handlers
 
 - name: Включить и запустить awg-quick@awg1 (CL-03)
   ansible.builtin.systemd:

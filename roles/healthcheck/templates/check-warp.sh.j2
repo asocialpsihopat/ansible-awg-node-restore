@@ -67,7 +67,7 @@ on_fail() {
     cooldown_until=$(( ts + WARP_RESTART_COOLDOWN_SEC ))
 
     if [ "$now" -lt "$cooldown_until" ] && [ "$fails" -gt "${WARP_MAX_CONSECUTIVE_RESTARTS:-3}" ]; then
-        hc_log fail warp detail=cooldown--active fails="$fails" \
+        hc_log fail warp detail=cooldown-active fails="$fails" \
             action=skip-restart fallback=active
         exit 1
     fi

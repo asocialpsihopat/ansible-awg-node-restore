@@ -4,8 +4,8 @@
 - name: Assert — данные BGP-сессии заданы, если фид включён
   ansible.builtin.assert:
     that:
-      - warp_bird_router_id | length > 0
-      - warp_bird_neighbor_ip | length > 0
+      - warp_bird_router_id | default('') | length > 0
+      - warp_bird_neighbor_ip | default('') | length > 0
     fail_msg: >-
       warp_bird_feed_enabled=true, но не заданы warp_bird_router_id /
       warp_bird_neighbor_ip (router id по умолчанию берётся из

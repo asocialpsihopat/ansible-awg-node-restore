@@ -3,9 +3,11 @@
 #
 # Контракт вывода (NF-03/NF-07):
 #   STATUS=ok|fail|degraded|skip component=<warp|awg1|bgp> detail=... key=value...
-# Каждая строка пишется одновременно в stdout, journald (systemd-cat),
-# syslog (logger) и файл (LOG_FILE, ротация через logrotate).
-# Опционально — Prometheus textfile (PROM_ENABLED=1).
+# Каждая строка пишется в stdout (его подхватывает journald через systemd) и в
+# файл (LOG_FILE, ротация через logrotate). Ранее строка дублировалась ещё и
+# через systemd-cat и logger — это давало 3 записи на один STATUS; убрано, чтобы
+# «один STATUS = одна запись в журнале» (NF-03). Опционально — Prometheus
+# textfile (PROM_ENABLED=1).
 
 load_config() {
     # shellcheck source=/etc/default/awg-health
@@ -17,18 +19,12 @@ hc_log() {
     local msg="STATUS=$1 component=$2"
     shift 2
     msg="$msg $*"
+    # stdout → journald (systemd подхватывает, SyslogIdentifier/имя юнита).
     echo "$msg"
-    if command -v systemd-cat >/dev/null 2>&1; then
-        systemd-cat -t awg-health -p "${HC_PRI:-info}" <<< "$msg" || true
-    fi
-    if command -v logger >/dev/null 2>&1; then
-        logger -t awg-health "$msg" || true
-    fi
+    # Дополнительно — файл с ротацией (NF-03).
     if [ -n "${LOG_FILE:-}" ] && touch "$LOG_FILE" 2>/dev/null; then
         echo "$(date '+%Y-%m-%dT%H:%M:%S%z') $msg" >> "$LOG_FILE"
     fi
-    # Обоснование || true: сбой канала телеметрии не должен ломать
-    # основное действие (switch маршрутизации, рестарт сервиса).
 }
 
 hc_counter_read() {

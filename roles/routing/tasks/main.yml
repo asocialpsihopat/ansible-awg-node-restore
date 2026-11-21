@@ -56,11 +56,12 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Пересчитать правила маршрутизации
+  notify:
+    - Перечитать юниты systemd
+    - Пересчитать правила маршрутизации
 
-- name: Systemd daemon-reload после обновления юнита
-  ansible.builtin.systemd:
-    daemon_reload: true
+- name: Применить отложенные handler'ы (daemon-reload + пересчёт) до старта
+  ansible.builtin.meta: flush_handlers
 
 - name: Активировать awg-routing.service (oneshot, восстановление правил при загрузке)
   ansible.builtin.systemd:

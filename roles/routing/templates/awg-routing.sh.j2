@@ -42,18 +42,12 @@ RULE_PREF_ENDPOINT="${RULE_PREF_ENDPOINT:-10000}"
 
 log() {
     # Аргумент 1 — STATUS (ok|fail), остальные — пары key=value.
+    # stdout подхватывает journald (systemd); телеметрия не должна ломать
+    # переключение маршрутизации — поэтому без set -e эффекта.
     local msg="STATUS=$1 component=routing"
     shift
     msg="$msg $*"
     echo "$msg"
-    if command -v systemd-cat >/dev/null 2>&1; then
-        systemd-cat -t awg-routing -p info <<< "$msg" || true
-    fi
-    if command -v logger >/dev/null 2>&1; then
-        logger -t awg-routing "$msg" || true
-    fi
-    # Обоснование `|| true`: сбой телеметрии не должен ломать переключение
-    # маршрутизации (главный эффект — правила ip rule).
 }
 
 die() {

@@ -43,10 +43,23 @@ handshake_fresh() {
 
 backoff_delay_sec() {
     # HC-A4: 1, 2, 4, ... (AWG1_BACKOFF_START_SEC * 2^(n-1)), потолок MAX.
+    # Рост через цикл с ранним выходом по потолку: bash int64 переполняется
+    # при n>=64 (2**63), из-за чего «потолок» не срабатывал и задержка
+    # становилась отрицательной (рестарт каждый тик). Итеративное удвоение
+    # безопасно: как только delay превысил MAX — фиксируем MAX и выходим.
     local n="$1"
-    local delay=$(( AWG1_BACKOFF_START_SEC * (2 ** (n - 1)) ))
-    if [ "$delay" -gt "${AWG1_BACKOFF_MAX_SEC:-300}" ]; then
-        delay="${AWG1_BACKOFF_MAX_SEC:-300}"
+    local delay="$AWG1_BACKOFF_START_SEC"
+    local max="${AWG1_BACKOFF_MAX_SEC:-300}"
+    local i
+    for (( i = 1; i < n; i++ )); do
+        if [ "$delay" -ge "$max" ]; then
+            delay="$max"
+            break
+        fi
+        delay=$(( delay * 2 ))
+    done
+    if [ "$delay" -gt "$max" ]; then
+        delay="$max"
     fi
     echo "$delay"
 }

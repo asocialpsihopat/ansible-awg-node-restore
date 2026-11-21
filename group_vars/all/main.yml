@@ -25,7 +25,7 @@ warp_alive_ping_timeout_sec: 3       # HC-W2: ping -W 3
 warp_max_consecutive_restarts: 3     # HC-W5
 warp_restart_cooldown_sec: 1800      # пауза 30 минут после 3 подряд
 awg1_handshake_stale_sec: 60         # №4: handshake старше 60 с — проблема
-awg1_restart_backoff_start_sec: 60   # HC-A4: 1, 2, 4, ...
+awg1_restart_backoff_start_sec: 1    # HC-A4: 1, 2, 4, ...
 awg1_restart_backoff_max_sec: 300    # ... до 5 минут
 
 # --- Готовность к мониторингу (NF-07) ---
