@@ -10,8 +10,10 @@
 #   warp      — РФ-трафик клиентов → таблица BGP-фида (через WARP).      RT-01
 #   fallback  — РФ-трафик клиентов → таблица awg1 (немедленный fallback;  RT-02
 #               вызывается healthcheck при сбое WARP).
-#   status    — сверяет фактические правила и таблицы с ожидаемым режимом;
-#               exit 0 — совпадает, exit 1 — расхождение (NF-03).
+#   status    — сверяет правила ip rule, default в таблице awg1, NAT/MASQUERADE,
+#               FORWARD-правила, ip_forward и (опц.) правило Telegram с
+#               ожидаемым режимом; exit 0 — совпадает, exit 1 — расхождение
+#               (NF-03).
 #
 # ВАЖНО (RT-01..RT-03): все правила каскада действуют ТОЛЬКО на входящий
 # трафик VPN-клиентов (iif awg0). Трафик самого хоста остаётся в main —
@@ -202,7 +204,7 @@ do_fallback() {
 }
 
 do_status() {
-    local mode rf_table fine=0
+    local mode rf_table fine=0 detail=""
     mode="$(current_mode)"
 
     # Ожидаемая таблица РФ: по state, иначе по факту (после reboot state пуст).
@@ -215,16 +217,48 @@ do_status() {
         rf_table="${rf_table:-$TABLE_RF}"
     fi
 
-    rule_state "$RULE_PREF_ENDPOINT" "to ${AWG1_ENDPOINT_IP}/32" main || fine=1
-    rule_state "$RULE_PREF_DEFAULT" "iif ${AWG0_DEV}" "$TABLE_AWG1" || fine=1
-    rule_state "$RULE_PREF_RF" "iif ${AWG0_DEV}" "$rf_table" || fine=1
-    ip route show table "$TABLE_AWG1" 2>/dev/null | grep -q '^default' || fine=1
+    # --- Правила ip rule и таблица awg1 ---
+    rule_state "$RULE_PREF_ENDPOINT" "to ${AWG1_ENDPOINT_IP}/32" main || {
+        fine=1; detail="${detail}endpoint-rule, "
+    }
+    rule_state "$RULE_PREF_DEFAULT" "iif ${AWG0_DEV}" "$TABLE_AWG1" || {
+        fine=1; detail="${detail}default-rule, "
+    }
+    rule_state "$RULE_PREF_RF" "iif ${AWG0_DEV}" "$rf_table" || {
+        fine=1; detail="${detail}rf-rule, "
+    }
+    ip route show table "$TABLE_AWG1" 2>/dev/null | grep -q '^default' || {
+        fine=1; detail="${detail}awg1-default-route, "
+    }
+
+    # --- NAT/FORWARD/ip_forward (RT-02: без них трафик awg0→awg1 не вернётся) ---
+    iptables -t nat -C POSTROUTING -s "$AWG0_NETWORK" -o "$AWG1_DEV" -j MASQUERADE \
+        2>/dev/null || { fine=1; detail="${detail}nat-masquerade, "; }
+    iptables -C FORWARD -i "$AWG0_DEV" -o "$AWG1_DEV" -j ACCEPT 2>/dev/null \
+        || { fine=1; detail="${detail}forward-awg0-awg1, "; }
+    iptables -C FORWARD -i "$AWG1_DEV" -o "$AWG0_DEV" \
+        -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null \
+        || { fine=1; detail="${detail}forward-awg1-awg0, "; }
+    [ "$(sysctl -n net.ipv4.ip_forward 2>/dev/null)" = "1" ] \
+        || { fine=1; detail="${detail}ip-forward, "; }
+
+    # --- Telegram (опционально, если маршрутизация включена) ---
+    # Признак включённости — наличие drop-in/юнита. Если Telegram выключен,
+    # отсутствие правила 15000 — норма, не расхождение.
+    if [ -n "${TELEGRAM_TABLE:-}" ] && [ -n "${TELEGRAM_RULE_PREF:-}" ] \
+        && [ -r "/etc/default/awg-telegram-route" ]; then
+        rule_state "$TELEGRAM_RULE_PREF" "" "$TELEGRAM_TABLE" || {
+            fine=1; detail="${detail}telegram-rule, "
+        }
+    fi
+
+    detail="${detail%, }"
 
     if [ "$fine" -eq 0 ]; then
         log ok mode="$mode" table_rf="$rf_table"
         exit 0
     fi
-    log fail mode="$mode" table_rf="$rf_table" detail=rules-mismatch
+    log fail mode="$mode" table_rf="$rf_table" detail="${detail:-mismatch}"
     exit 1
 }
 

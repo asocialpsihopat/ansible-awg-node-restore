@@ -203,6 +203,39 @@ def test_status_returns_zero_and_machine_readable(host):
     assert match, f"статус не машиночитаем: {result.stdout!r}"
 
 
+def test_status_ok_when_full_cascade_present(host):
+    # P1-1: status = ok только когда есть правила, NAT, FORWARD и ip_forward.
+    host.run("/usr/local/bin/awg-routing.sh setup")
+    result = host.run("/usr/local/bin/awg-routing.sh status")
+    assert result.rc == 0, result.stdout
+    assert "STATUS=ok component=routing" in result.stdout
+
+
+def test_status_detects_missing_masquerade(host):
+    # P1-1: пропавший MASQUERADE — расхождение (status должен упасть).
+    host.run("/usr/local/bin/awg-routing.sh setup")
+    host.run("iptables -t nat -D POSTROUTING -s 10.13.1.0/24 -o awg1 -j MASQUERADE")
+    try:
+        result = host.run("/usr/local/bin/awg-routing.sh status")
+        assert result.rc == 1, result.stdout
+        assert "nat-masquerade" in result.stdout
+        assert "STATUS=fail component=routing" in result.stdout
+    finally:
+        host.run("/usr/local/bin/awg-routing.sh setup")
+
+
+def test_status_detects_forwarding_disabled(host):
+    # P1-1: выключенный ip_forward — расхождение.
+    host.run("/usr/local/bin/awg-routing.sh setup")
+    host.run("sysctl -w net.ipv4.ip_forward=0")
+    try:
+        result = host.run("/usr/local/bin/awg-routing.sh status")
+        assert result.rc == 1, result.stdout
+        assert "ip-forward" in result.stdout
+    finally:
+        host.run("sysctl -w net.ipv4.ip_forward=1")
+
+
 def test_endpoint_route_not_in_awg1_table(host):
     # RT-06: endpoint 203.0.113.10 не должен маршрутизироваться через awg1.
     routes = _table_routes(host, 101)
