@@ -24,10 +24,14 @@ provisioner:
         awg1_internal_ip: 10.99.0.1
         # Prometheus textfile включаем, чтобы проверить NF-07 в тестах.
         awg_health_prom_enabled: true
-        # Фикстура таблицы 10003 содержит 2 маршрута (prepare.yml).
+        # Фикстура таблицы 200 содержит 2 маршрута (prepare.yml).
         healthcheck_bgp_min_routes: 2
+        # birdc shim для тестов (возвращает Established без bird).
+        healthcheck_birdc_bin: /usr/local/testbin/birdc
 verifier:
   name: testinfra
+  options:
+    connection: ansible
 scenario:
   test_sequence:
     - dependency

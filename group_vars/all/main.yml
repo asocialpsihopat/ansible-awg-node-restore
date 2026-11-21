@@ -40,13 +40,19 @@ warp_watchdog_log: awg-watchdog-warp.log
 awg1_watchdog_log: awg-watchdog-awg1.log
 awg_health_logrotate_days: 14
 
-# --- Routing (раздел 3.4 ТЗ) ---
-# Номера таблиц и приоритеты ip rule — в roles/routing/defaults/main.yml
-# (единственный владелец policy-routing; дублировать значения здесь нельзя).
+# --- Каскад маршрутизации (раздел 3.4 ТЗ) ---
+# Единый источник констант для ролей awg_client, warp, telegram, healthcheck.
+# Не дублировать в roles/*/defaults — единый источник здесь.
+routing_base_table: 100      # awg1 default (не-РФ трафик клиентов)
+routing_base_pref: 100
+routing_rf_table: 200        # BIRD РФ-префиксы dev warp (warp_routetable ссылается сюда)
+routing_rf_pref: 50
+routing_telegram_table: 102  # Telegram
+routing_telegram_pref: 25
 
 # --- Маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04) ---
 # Пользовательские (инвентарные) переменные ТЗ; внутренние значения роли —
-# routing_telegram_* в roles/routing/defaults/main.yml.
+# routing_telegram_* в roles/telegram/defaults/main.yml.
 # Сервер по умолчанию считается частично изолированным: прямого доступа к
 # серверам Telegram нет, весь трафик к ним идёт через awg1. На сервере без
 # ограничений опция отключается вручную (в inventory переопределить на false);
@@ -57,9 +63,9 @@ awg_telegram_route_enabled: true
 awg_telegram_route_interval: "4h"
 
 # --- Watchdog'и (раздел 3.5 ТЗ; общие для роли healthcheck и её env-конфига) ---
-# NB: ТЗ HC-W3 упоминает awg-quick@warp, но acceptance-критерий №1 — wg-quick@warp
-# (нативный WireGuard, WR-01). По acceptance берём wg-quick; значение переопределяемо.
-warp_watchdog_service: wg-quick@warp
+# WARP поднимается через awg-quick@warp (AmneziaWG, нативный WG).
+# awg1 поднимается через awg-quick@awg1.
+warp_watchdog_service: awg-quick@warp
 awg1_watchdog_service: awg-quick@awg1
 # NB: awg1_internal_ip (внутренний IP удалённого AWG1) — деплой-специфичная
 # переменная, задаётся в inventory (host_vars/[хост].yml или [entry:vars]).

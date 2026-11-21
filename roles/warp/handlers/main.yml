@@ -1,5 +1,5 @@
 ---
-- name: Перезапустить wg-quick@warp
+- name: Перезапустить awg-quick@warp
   ansible.builtin.systemd:
     name: "{{ warp_service }}"
     state: restarted
@@ -9,3 +9,20 @@
   ansible.builtin.systemd:
     name: "{{ warp_bird_service }}"
     state: restarted
+
+- name: Применить sysctl каскада
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    sysctl_file: "{{ warp_sysctl_path }}"
+    reload: true
+    state: present
+  loop:
+    - name: net.ipv4.ip_forward
+      value: "1"
+    - name: net.ipv4.conf.all.rp_filter
+      value: "2"
+    - name: net.ipv4.conf.default.rp_filter
+      value: "2"
+  loop_control:
+    label: "{{ item.name }}"

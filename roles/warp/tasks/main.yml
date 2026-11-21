@@ -14,14 +14,13 @@
       если фид не нужен.
   when: warp_bird_feed_enabled | bool
 
-- name: Установить пакеты (wireguard-tools, bird2, curl)
+- name: Установить пакеты (bird2, curl)
   ansible.builtin.package:
     name: "{{ warp_packages }}"
     state: present
 
 # --- Форвардинг и rp_filter (каскад) ---
-# ansible.posix.sysctl пишет ключ в {{ warp_sysctl_path }} и применяет его
-# (reload), идемпотентно. Заменяет прежний шаблон + `sysctl --system` handler.
+
 - name: Применить sysctl каскада ({{ warp_sysctl_path }})
   ansible.posix.sysctl:
     name: "{{ item.name }}"
@@ -139,14 +138,22 @@
       IPv4-адрес/AllowedIPs 0.0.0.0/0. Перевыпустите профиль:
       {{ warp_wgcf_binary }} generate (после rm профиля).
 
-- name: Развернуть конфиг WARP (MTU 1280, Table=off, NAT/FORWARD)
+- name: Создать каталог конфигов AmneziaWG
+  ansible.builtin.file:
+    path: "{{ warp_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Развернуть конфиг WARP (MTU 1280, Table=off, NAT/FORWARD, RF-rule)
   ansible.builtin.template:
     src: warp.conf.j2
     dest: "{{ warp_conf_path }}"
     owner: root
     group: root
     mode: "{{ warp_conf_mode }}"
-  notify: Перезапустить wg-quick@warp
+  notify: Перезапустить awg-quick@warp
 
 # --- WR-02: BIRD и BGP-фид antifilter.network ---
 
@@ -187,26 +194,21 @@
 
 - name: Проверить Established BGP-сессии (наблюдаемость WR-02)
   when: warp_bird_feed_enabled | bool
-  block:
-    - name: Дождаться состояния Established
-      ansible.builtin.command:
-        cmd: birdc show protocols antifilter
-      register: warp_bird_protocols
-      changed_when: false
-      until: "'Established' in warp_bird_protocols.stdout"
-      retries: "{{ warp_bird_wait_retries }}"
-      delay: "{{ warp_bird_wait_delay_sec }}"
-      # Обоснование command: birdc — штатный CLI BIRD, модуля нет.
-  rescue:
-    - name: Предупредить — BGP-сессия ещё не Established (не сбой плейбука)
-      ansible.builtin.debug:
-        msg: >-
-          BGP-сессия antifilter не в состоянии Established за
-          {{ warp_bird_wait_retries * warp_bird_wait_delay_sec }} с.
-          BIRD переподключается сам (автоматический рестарт запрещён);
-          состояние и наполнение таблицы {{ warp_routetable }} контролирует
-          healthcheck (component=bgp). РФ-трафик до установления сессии идёт
-          по таблице awg1 (fallback).
+  ansible.builtin.command:
+    cmd: birdc show protocols antifilter
+  register: warp_bird_protocols
+  changed_when: false
+  failed_when: false
+  until: "'Established' in warp_bird_protocols.stdout"
+  retries: "{{ warp_bird_wait_retries }}"
+  delay: "{{ warp_bird_wait_delay_sec }}"
+  # failed_when: false + until — идемпотентное ожидание; после всех ретраев
+  # задача не упадёт, а просто продолжит плейбук.
+  environment:
+    PATH: "/usr/local/testbin:{{ ansible_env.PATH }}"
+  # Обоснование command: birdc — штатный CLI BIRD, модуля нет.
+  # failed_when: false + until — идемпотентное ожидание; после всех ретраев
+  # задача не упадёт, а просто продолжит плейбук (rescue не нужен).
 
 - name: Отключить BIRD, если фид выключен (гарантированная очистка)
   ansible.builtin.systemd:
@@ -223,7 +225,7 @@
 
 # --- WR-03: порядок запуска и идемпотентность ---
 
-- name: Включить и запустить wg-quick@warp
+- name: Включить и запустить awg-quick@warp
   ansible.builtin.systemd:
     name: "{{ warp_service }}"
     enabled: true

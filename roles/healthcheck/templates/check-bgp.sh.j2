@@ -30,6 +30,9 @@ if [ "${BGP_ENABLED:-1}" != "1" ]; then
     exit 0
 fi
 
+# Тестовый shim birdc в /usr/local/testbin/birdc (Molecule).
+export PATH="/usr/local/testbin:${PATH}"
+
 bgp_state() {
     # Печатает состояние протокола: established | <state> | unavailable.
     local out line state

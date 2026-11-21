@@ -2,15 +2,15 @@
 
 Внешний API Cloudflare и реальный WireGuard в контейнере не участвуют:
 профиль wgcf предзасеян, сервисы замоканы. Проверяются: содержимое
-warp.conf (MTU/IPv4-only/без DNS/NAT), синтаксис bird.conf реальным
-`bird -p`, kernel table, onlink=false, community-фильтр и sysctl каскада.
+warp.conf (MTU/IPv4-only/без DNS/NAT/RF-rule), синтаксис bird.conf реальным
+`bird -p`, kernel table 200, onlink=false, community-фильтр и sysctl каскада.
 """
 
 import re
 
 
 def test_warp_conf_deployed_600(host):
-    conf = host.file("/etc/wireguard/warp.conf")
+    conf = host.file("/etc/amnezia/amneziawg/warp.conf")
     assert conf.exists
     assert conf.user == "root"
     assert conf.group == "root"
@@ -18,7 +18,7 @@ def test_warp_conf_deployed_600(host):
 
 
 def test_warp_conf_wr01_parameters(host):
-    content = host.file("/etc/wireguard/warp.conf").content_string
+    content = host.file("/etc/amnezia/amneziawg/warp.conf").content_string
     # MTU и Table = off — против «тихого» default через WARP.
     assert "MTU = 1280" in content
     assert "Table = off" in content
@@ -31,7 +31,7 @@ def test_warp_conf_wr01_parameters(host):
 
 
 def test_warp_conf_nat_and_forward(host):
-    content = host.file("/etc/wireguard/warp.conf").content_string
+    content = host.file("/etc/amnezia/amneziawg/warp.conf").content_string
     # NAT только для клиентской подсети (не для трафика хоста).
     assert (
         "iptables -t nat -A POSTROUTING -s 10.13.1.0/24 -o %i -j MASQUERADE"
@@ -41,6 +41,13 @@ def test_warp_conf_nat_and_forward(host):
     assert "RELATED,ESTABLISHED" in content
     # -C перед -A: повторное поднятие интерфейса не плодит дубликаты.
     assert "iptables -t nat -C POSTROUTING" in content
+
+
+def test_warp_conf_rf_rule(host):
+    content = host.file("/etc/amnezia/amneziawg/warp.conf").content_string
+    # RF-rule: ip rule add iif awg0 lookup 200 priority 50
+    assert "ip rule add iif awg0 lookup 200 priority 50" in content
+    assert "ip rule del iif awg0 lookup 200" in content
 
 
 def test_bird_conf_rendered(host):
@@ -58,8 +65,8 @@ def test_bird_conf_rendered(host):
 
 def test_bird_conf_writes_to_kernel_table(host):
     content = host.file("/etc/bird/bird.conf").content_string
-    # P0-регрессия: без kernel table маршруты уходят в main, а не в 10003.
-    assert "kernel table 10003;" in content
+    # P0-регрессия: kernel table 200 (routing_rf_table), не 10003.
+    assert "kernel table 200;" in content
     assert 'ifname = "warp";' in content
     # Отличие от гайда: маршруты не помечаются RTNH_F_ONLINK.
     assert "onlink = false;" in content
@@ -88,7 +95,7 @@ def test_bird_conf_mode_with_password(host):
 
 
 def test_services_enabled_and_active(host):
-    for svc_name in ("wg-quick@warp", "bird"):
+    for svc_name in ("awg-quick@warp", "bird"):
         svc = host.service(svc_name)
         assert svc.is_enabled, f"{svc_name} не включён"
         assert svc.is_running, f"{svc_name} не активен"

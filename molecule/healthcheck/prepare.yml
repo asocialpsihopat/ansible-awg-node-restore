@@ -34,7 +34,7 @@
 
     - name: Фикстура наполненной таблицы BGP-фида (2 префикса)
       ansible.builtin.command:
-        cmd: ip route replace {{ item }} dev warp table 10003
+        cmd: ip route replace {{ item }} dev warp table 200
       loop:
         - 5.255.255.242/32
         - 77.88.8.8/32

@@ -6,9 +6,8 @@
 # Полный acceptance — ручной (ТЗ A.3): запрос к РФ-ресурсу через warp.
 
 # Пакеты: bird2 — синтаксис BIRD 2 (в Debian 13 рядом bird3, он не подходит);
-# wireguard-tools — wg-quick/wg для нативного WARP.
+# wireguard-tools НЕ нужен — WARP поднимается через awg-quick@warp (AmneziaWG).
 warp_packages:
-  - wireguard-tools
   - bird2
   - curl
 
@@ -29,10 +28,12 @@ warp_wgcf_url: >-
   }}/wgcf_{{ warp_wgcf_version }}_linux_{{ warp_wgcf_arch }}
 
 # --- Интерфейс warp (конфиг рендерится из профиля wgcf) ---
-warp_conf_dir: /etc/wireguard
-warp_conf_path: /etc/wireguard/warp.conf
+# Конфиг лежит в том же каталоге, что и awg1/awg0 (AmneziaWG единый каталог).
+warp_conf_dir: /etc/amnezia/amneziawg
+warp_conf_path: "{{ warp_conf_dir }}/warp.conf"
 warp_conf_mode: "0600"
-warp_service: wg-quick@warp
+# WARP поднимается через AmneziaWG (awg-quick), нативный WG-профиль.
+warp_service: awg-quick@warp
 warp_endpoint_host: engage.cloudflareclient.com
 warp_endpoint_port: 2408
 warp_mtu: 1280
@@ -40,9 +41,9 @@ warp_mtu: 1280
 # значение — признак «профиль ещё не разобран» (assert в задачах).
 warp_address_v4: ""
 
-# Таблица РФ-префиксов (наполняет BIRD; читает роль routing). Конвенция
-# гайда WARP-RU — 10003 в этом проекте (единый владелец — roles/routing).
-warp_routetable: "{{ routing_table_rf | default(10003) }}"
+# Таблица РФ-префиксов (наполняет BIRD; kernel table в bird.conf).
+# Значение 200 — единая константа каскада (routing_rf_table).
+warp_routetable: "{{ routing_rf_table | default(200) }}"
 
 # Клиентская сеть awg0 — для MASQUERADE и FORWARD (NAT в гайде без -s,
 # здесь ужесточено до подсети клиентов: серверный трафик не маскарадится).
@@ -70,3 +71,8 @@ warp_bird_service: bird
 # Ожидание Established при первом запуске (BGP-сессия поднимается не сразу).
 warp_bird_wait_retries: 6
 warp_bird_wait_delay_sec: 10
+
+# RF-маршрутизация: приоритет правила (менше base=100, чтобы РФ перехватывался раньше).
+warp_rf_pref: "{{ routing_rf_pref | default(50) }}"
+# Интерфейс awg1 для RF-правила.
+warp_awg1_dev: "{{ awg_client_interface | default('awg1') }}"

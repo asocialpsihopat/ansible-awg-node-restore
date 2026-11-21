@@ -32,8 +32,8 @@ def _set_ping_mode(host, mode):
 
 
 def _restore_bgp_routes(host):
-    _sh(host, "ip route replace 5.255.255.242/32 dev warp table 10003")
-    _sh(host, "ip route replace 77.88.8.8/32 dev warp table 10003")
+    _sh(host, "ip route replace 5.255.255.242/32 dev warp table 200")
+    _sh(host, "ip route replace 77.88.8.8/32 dev warp table 200")
 
 
 @pytest.fixture()
@@ -103,7 +103,7 @@ def test_warp_failure_falls_back_immediately_and_restarts(host, clean_state):
     state = host.file("/run/awg-routing.state")
     assert "mode fallback" in state.content_string
     # Рестарт сервиса выполнен.
-    assert _call_count(host, "restart wg-quick@warp") == 1
+    assert _call_count(host, "restart awg-quick@warp") == 1
 
 
 def test_warp_failure_logs_machine_readable(host, clean_state):
@@ -119,13 +119,13 @@ def test_warp_cooldown_stops_restarts_after_three(host, clean_state):
     _set_ping_mode(host, "fail")
     for _ in range(4):
         _sh(host, "/usr/local/bin/check-warp.sh")
-    assert _call_count(host, "restart wg-quick@warp") == 3, (
+    assert _call_count(host, "restart awg-quick@warp") == 3, (
         "после 3 подряд рестартов должны прекратиться (кулдаун)"
     )
     # Шестой прогон: рестартов всё ещё нет, fallback активен.
     _sh(host, "/usr/local/bin/check-warp.sh")
     _sh(host, "/usr/local/bin/check-warp.sh")
-    assert _call_count(host, "restart wg-quick@warp") == 3
+    assert _call_count(host, "restart awg-quick@warp") == 3
     state = host.file("/run/awg-routing.state")
     assert "mode fallback" in state.content_string
     cooldown = host.file("/var/lib/awg-health/warp-cooldown-ts")
@@ -286,7 +286,7 @@ def test_bgp_degraded_session_does_not_restart_bird(host, clean_state):
 
 def test_bgp_degraded_empty_table(host, clean_state):
     """Established, но таблица пуста — фид не наполняется, это проблема."""
-    _sh(host, "ip route flush table 10003")
+    _sh(host, "ip route flush table 200")
     try:
         result = _sh(host, "/usr/local/bin/check-bgp.sh")
         assert result.rc == 1

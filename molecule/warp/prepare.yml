@@ -1,11 +1,11 @@
 ---
 # Подготовка контейнера: предзасеянные артефакты wgcf (без сети Cloudflare)
-# и mock-юниты wg-quick/bird. Реальный bird2 ставит роль — синтаксис конфига
+# и mock-юниты awg-quick/birdc. Реальный bird2 ставит роль — синтаксис конфига
 # проверяется настоящим `bird -p`.
 - name: Подготовка
   hosts: all
   tasks:
-    - name: "Обновить кэш apt (пакеты роли: wireguard-tools, bird2)"
+    - name: "Обновить кэш apt (пакеты роли: bird2, curl)"
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 600
@@ -26,7 +26,7 @@
         group: root
         mode: "0600"
 
-    - name: Предзасеять аккаунт wgcf (маркер «уже зарегистрирован»)
+    - name: Предзасеять аккаунт wgcf (маркер "уже зарегистрирован")
       ansible.builtin.copy:
         content: "# molecule fixture: WARP уже зарегистрирован\n"
         dest: /root/warp/wgcf-account.toml
@@ -42,21 +42,71 @@
         group: root
         mode: "0755"
 
-    - name: Развернуть mock-юнит wg-quick@.service
+    - name: Создать директорию для bird
+      ansible.builtin.file:
+        path: /etc/bird
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Создать минимальный bird.conf для bird -p
       ansible.builtin.copy:
-        dest: /etc/systemd/system/wg-quick@.service
+        dest: /etc/bird/bird.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          log syslog all;
+          router id 192.0.2.1;
+          protocol device { scan time 10; }
+          protocol kernel kernel_main {
+            learn;
+            ipv4 { table master4; import all; export none; }
+          }
+          protocol static {
+            ipv4 { import none; export none; }
+          }
+
+    # birdc shim для тестов — возвращает Established без запуска bird
+    - name: Каталог тестовых shim'ов
+      ansible.builtin.file:
+        path: /usr/local/testbin
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Развернуть shim birdc (возвращает Established)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/birdc
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # birdc shim для тестов: всегда возвращает Established
+          echo "$@" >> /tmp/fake-birdc.calls
+          case "$1 $2" in
+            "show protocols")
+              echo "BIRD 2.16 ready."
+              echo "antifilter BGP --- up 2026-01-01 Established" ;;
+            *) exit 0 ;;
+          esac
+
+    - name: Развернуть mock-юнит awg-quick@.service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/awg-quick@.service
         owner: root
         group: root
         mode: "0644"
         content: |
           [Unit]
-          Description=Mock wg-quick для %i (только тесты)
+          Description=Mock awg-quick для %i (только тесты)
           [Service]
           Type=oneshot
           RemainAfterExit=yes
           ExecStart=/bin/true
 
-    - name: Развернуть mock-юнит bird.service
+    - name: Mock bird.service (для handler restart)
       ansible.builtin.copy:
         dest: /etc/systemd/system/bird.service
         owner: root
@@ -69,3 +119,11 @@
           Type=oneshot
           RemainAfterExit=yes
           ExecStart=/bin/true
+
+    - name: Каталог конфигов AmneziaWG (для warp.conf)
+      ansible.builtin.file:
+        path: /etc/amnezia/amneziawg
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
