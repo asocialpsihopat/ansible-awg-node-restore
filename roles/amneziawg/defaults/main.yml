@@ -1,8 +1,11 @@
 ---
 # Роль amneziawg — сервер awg0 (ТЗ 3.1, AWG-01..AWG-06, DoD A.1).
 # Установка через установщик bivlked (версия зафиксирована), восстановление
-# awg0 из бэкапа пользователя и ОБЯЗАТЕЛЬНАЯ побайтовая верификация
-# параметров обфускации (AWG-05, критический инвариант AGENTS.md).
+# awg0 из бэкапа пользователя и проверка того, что restore применил именно
+# этот архив без изменений (AWG-04: sha256 deployed-конфига против
+# server/<basename> из архива). Сверки параметров обфускации с внешним
+# эталоном нет: restore копирует конфиг verbatim, а замороженный эталон даёт
+# ложные падения при легитимной смене конфигурации awg0.
 
 # --- Пиннинг установщика bivlked (AWG-02) ---
 # latest не используется: установщик меняет шаги/ребуты, поэтому версия,
@@ -56,14 +59,18 @@ amneziawg_install_flags: "--yes"
 amneziawg_max_reboots: 2
 amneziawg_reboot_timeout: 1800
 
-# --- Восстановление обфускации из бэкапа (AWG-04) ---
+# --- Восстановление awg0 из бэкапа (AWG-04) ---
 # Бэкап пользователя: симлинк files/awg-backup.tar.gz → ~/secrets/ansible-vpn/.
 amneziawg_restore_backup: true
 amneziawg_backup_src: "{{ playbook_dir }}/files/awg-backup.tar.gz"
 # Копия на сервере: не в /tmp (содержит приватный ключ сервера).
 amneziawg_backup_remote: "{{ amneziawg_dir }}/awg-backup.tar.gz"
 amneziawg_restore_marker: /var/lib/amneziawg/restore-verified.done
-amneziawg_expected_conf_dir: "{{ amneziawg_dir }}/expected"
+# Временный каталог для точного члена архива (server/awg0.conf); удаляется
+# в always-блоке даже при падении проверки — там приватный ключ.
+amneziawg_verify_dir: "{{ amneziawg_dir }}/verify"
+# Сколько снимков awg0.conf.pre-restore.* хранить (ротация: приватный ключ).
+amneziawg_snapshot_keep: 3
 
 # --- Пакеты AWG-01 ---
 # linux-headers-amd64 — мета-пакет ядра для DKMS-модуля AmneziaWG;

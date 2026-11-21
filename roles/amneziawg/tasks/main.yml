@@ -4,7 +4,7 @@
 # раздел 7); обязательны: линтинг, --check-режим, unit-тесты провижининга
 # (tests/test_provision_script.py) и acceptance-тесты вручную.
 
-# --- Предусловия: эталон обфускации обязателен (AWG-05) ---
+# --- Предусловия: при включённом restore бэкап обязателен (AWG-04) ---
 
 - name: Проверить бэкап awg0 на контроллере (хэш для идемпотентности AWG-04)
   # Выполняется всегда (даже при amneziawg_restore_backup=false), чтобы
@@ -16,17 +16,14 @@
   become: false
   register: amneziawg_backup_stat
 
-- name: Assert — есть эталон для побайтовой верификации обфускации (AWG-05)
+- name: Assert — при включённом restore бэкап существует (AWG-04)
   ansible.builtin.assert:
-    that:
-      - >-
-        (expected_obfuscation is defined and expected_obfuscation | length > 0)
-        or (amneziawg_restore_backup | bool and amneziawg_backup_stat.stat.exists)
+    that: not amneziawg_restore_backup | bool or amneziawg_backup_stat.stat.exists
     fail_msg: >-
-      Нет ни expected_obfuscation (group_vars/all/vault.yml), ни
-      {{ amneziawg_backup_src }}: побайтовая верификация обфускации (AWG-05)
-      невозможна. ТЗ запрещает восстановление обфускации без проверки, поэтому
-      плейбук останавливается (не предупреждение).
+      amneziawg_restore_backup=true, но {{ amneziawg_backup_src }} отсутствует.
+      Без бэкапа сервер поднимется пустым (без клиентов и их ключей). Создайте
+      симлинк (files/README.md) или явно отключите restore
+      (amneziawg_restore_backup: false).
 
 # --- AWG-01: зависимости ---
 
@@ -145,9 +142,9 @@
           перезагрузки (AWG-03). Смотрите {{ amneziawg_provision_log }} и
           {{ amneziawg_install_log }}.
 
-# --- AWG-04/AWG-05: восстановление из бэкапа и верификация обфускации ---
+# --- AWG-04: восстановление из бэкапа и проверка применённого архива ---
 
-- name: Проверить маркер уже выполненной верификации
+- name: Проверить маркер уже выполненной проверки
   ansible.builtin.stat:
     path: "{{ amneziawg_restore_marker }}"
   register: amneziawg_restore_marker_stat
@@ -171,7 +168,7 @@
          and amneziawg_backup_stat.stat.exists
          and amneziawg_restore_marker_hash != amneziawg_backup_stat.stat.checksum }}
 
-- name: Блок восстановления и верификации (AWG-04/AWG-05)
+- name: Блок восстановления и проверки (AWG-04)
   when:
     - amneziawg_restore_needed | bool
     - not ansible_check_mode

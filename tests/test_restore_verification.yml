@@ -1,0 +1,176 @@
+---
+# Тест посткондишена AWG-04: проверяет РЕАЛЬНЫЙ код
+# roles/amneziawg/tasks/verify-restore.yml на синтетических архивах,
+# повторяющих layout upstream-бэкапа (`./server/awg0.conf`, `./clients/...`).
+# Запуск: ansible-playbook tests/test_restore_verification.yml --connection=local
+# (из pytest: tests/test_restore_verification.py)
+
+- name: Тест проверки применённого бэкапа (AWG-04)
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    # Фикстура: серверный и клиентский конфиги РАЗНЫЕ — если проверка возьмёт
+    # clients/awg0.conf вместо server/awg0.conf, кейс 1 упадёт.
+    test_server_conf: |
+      [Interface]
+      PrivateKey = REDACTED-FIXTURE-SERVER-PRIVATE-KEY
+      Address = 10.8.1.0/24
+      ListenPort = 51820
+      Jc = 4
+      Jmin = 40
+      Jmax = 70
+      S1 = 15
+      H1 = 1
+      [Peer]
+      PublicKey = REDACTED-FIXTURE-PEER-PUBLIC-KEY
+      AllowedIPs = 10.8.1.2/32
+
+    test_client_conf: |
+      [Interface]
+      PrivateKey = REDACTED-FIXTURE-CLIENT-PRIVATE-KEY
+      Address = 10.8.1.2/32
+
+    test_tampered_conf: |
+      [Interface]
+      PrivateKey = REDACTED-FIXTURE-SERVER-PRIVATE-KEY
+      Address = 10.8.1.0/24
+      ListenPort = 51820
+      Jc = 4
+      Jmin = 40
+      Jmax = 70
+      S1 = 15
+      H1 = 999
+      [Peer]
+      PublicKey = REDACTED-FIXTURE-PEER-PUBLIC-KEY
+      AllowedIPs = 10.8.1.2/32
+
+    amneziawg_dir: "{{ test_root }}"
+    amneziawg_conf_path: "{{ test_root }}/deployed/awg0.conf"
+    amneziawg_verify_dir: "{{ test_root }}/verify"
+    amneziawg_backup_remote: "{{ test_root }}/good.tar.gz"
+
+  tasks:
+    - name: Временный каталог теста  # noqa: command-instead-of-module
+      # Обоснование command-instead-of-module: модуля mktemp в ansible.builtin нет.
+      ansible.builtin.command:
+        cmd: mktemp -d
+      register: test_root_cmd
+      changed_when: false
+
+    - name: Зафиксировать корень теста
+      ansible.builtin.set_fact:
+        test_root: "{{ test_root_cmd.stdout | trim }}"
+
+    - name: Блок кейсов
+      block:
+        - name: Создать дерево фикстуры
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: "0700"
+          loop:
+            - "{{ test_root }}/src/server"
+            - "{{ test_root }}/src/clients"
+            - "{{ test_root }}/deployed"
+            - "{{ test_root }}/noserver/clients"
+
+        - name: Разложить конфиги фикстуры
+          ansible.builtin.copy:
+            dest: "{{ item.dest }}"
+            content: "{{ item.content }}"
+            mode: "0600"
+          loop:
+            - {dest: "{{ test_root }}/src/server/awg0.conf", content: "{{ test_server_conf }}"}
+            - {dest: "{{ test_root }}/src/clients/awg0.conf", content: "{{ test_client_conf }}"}
+            - {dest: "{{ test_root }}/noserver/clients/awg0.conf", content: "{{ test_client_conf }}"}
+          loop_control:
+            label: "{{ item.dest }}"
+
+        - name: Собрать архивы (layout upstream — ./server, ./clients)  # noqa: command-instead-of-module
+          # Обоснование command-instead-of-module: unarchive только распаковывает.
+          ansible.builtin.command:
+            cmd: "tar -czf {{ item.archive }} -C {{ item.src }} ."
+          loop:
+            - {archive: "{{ test_root }}/good.tar.gz", src: "{{ test_root }}/src"}
+            - {archive: "{{ test_root }}/noserver.tar.gz", src: "{{ test_root }}/noserver"}
+          changed_when: true
+
+        - name: Развернуть корректный конфиг (как после restore)
+          ansible.builtin.copy:
+            src: "{{ test_root }}/src/server/awg0.conf"
+            dest: "{{ amneziawg_conf_path }}"
+            remote_src: true
+            mode: "0600"
+
+        - name: "Кейс 1 — архив с server/ и clients/awg0.conf — проверка проходит"
+          ansible.builtin.include_tasks: >-
+            {{ playbook_dir }}/../roles/amneziawg/tasks/verify-restore.yml
+
+        - name: "Кейс 1 (регрессия) — выбран server/awg0.conf, а не clients/awg0.conf"
+          ansible.builtin.assert:
+            that:
+              - amneziawg_server_conf_members | length == 1
+              - amneziawg_server_conf_members[0] is search('/server/awg0\\.conf$')
+            fail_msg: >-
+              Проверка выбрала не тот файл архива:
+              {{ amneziawg_server_conf_members }}
+
+        - name: "Кейс 2 — подменённый deployed-конфиг должен упасть"
+          block:
+            - name: Подменить развёрнутый конфиг
+              ansible.builtin.copy:
+                dest: "{{ amneziawg_conf_path }}"
+                content: "{{ test_tampered_conf }}"
+                mode: "0600"
+
+            - name: Проверка на подменённом конфиге
+              ansible.builtin.include_tasks: >-
+                {{ playbook_dir }}/../roles/amneziawg/tasks/verify-restore.yml
+
+            - name: Кейс 2 не упал — это ошибка теста
+              ansible.builtin.fail:
+                msg: "Кейс 2: подмена конфига не обнаружена"
+          rescue:
+            - name: Кейс 2 — падение с ожидаемой причиной
+              ansible.builtin.assert:
+                that: ansible_failed_result.msg is search('AWG-04 НАРУШЕН')
+                fail_msg: >-
+                  Кейс 2 упал не по той причине:
+                  {{ ansible_failed_result.msg | default('нет msg') }}
+
+        - name: "Кейс 2 (гигиена) — каталог эталона удалён после падения"
+          ansible.builtin.stat:
+            path: "{{ amneziawg_verify_dir }}"
+          register: test_verify_dir_after_failure
+
+        - name: "Кейс 2 (гигиена) — приватный ключ не остался на диске"
+          ansible.builtin.assert:
+            that: not test_verify_dir_after_failure.stat.exists
+
+        - name: "Кейс 3 — архив без server/ должен упасть"
+          block:
+            - name: Переключиться на архив без server/
+              ansible.builtin.set_fact:
+                amneziawg_backup_remote: "{{ test_root }}/noserver.tar.gz"
+
+            - name: Проверка на архиве без server/
+              ansible.builtin.include_tasks: >-
+                {{ playbook_dir }}/../roles/amneziawg/tasks/verify-restore.yml
+
+            - name: Кейс 3 не упал — это ошибка теста
+              ansible.builtin.fail:
+                msg: "Кейс 3: архив без server/ не обнаружен"
+          rescue:
+            - name: Кейс 3 — падение с ожидаемой причиной
+              ansible.builtin.assert:
+                that: ansible_failed_result.msg is search('ровно один server/awg0\\.conf')
+                fail_msg: >-
+                  Кейс 3 упал не по той причине:
+                  {{ ansible_failed_result.msg | default('нет msg') }}
+      always:
+        - name: Удалить временный каталог теста
+          ansible.builtin.file:
+            path: "{{ test_root }}"
+            state: absent
+          when: test_root is defined

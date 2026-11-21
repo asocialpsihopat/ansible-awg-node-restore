@@ -1,0 +1,99 @@
+---
+# Посткондишен AWG-04: restore применил ровно серверный конфиг из бэкапа.
+# Выделен в отдельный файл, чтобы тесты (tests/test_restore_verification.yml)
+# гоняли РЕАЛЬНЫЙ код проверки на синтетических архивах, а не его копию.
+#
+# Входные переменные:
+#   amneziawg_backup_remote — архив на целевом хосте;
+#   amneziawg_conf_path    — развёрнутый серверный конфиг;
+#   amneziawg_verify_dir   — временный каталог для точного члена архива.
+#
+# Смысл проверки: upstream restore копирует server/* через `cp -a` (verbatim),
+# поэтому развёрнутый конфиг обязан побайтово совпадать с серверным конфигом
+# из того же архива. Расхождение означает, что restore не применился, применён
+# другой архив или конфиг перезаписан после restore. Сверка параметров
+# обфускации с внешним эталоном не выполняется: restore их не меняет, а
+# замороженный эталон даёт ложные падения при легитимной смене конфигурации.
+
+- name: Прочитать список файлов бэкапа  # noqa: command-instead-of-module
+  # Обоснование command-instead-of-module: tar-архив; модуля для чтения
+  # списка членов без распаковки в ansible.builtin нет, а распаковывать весь
+  # архив (клиентские ключи) ради одной проверки недопустимо.
+  ansible.builtin.command:
+    cmd: "tar -tzf {{ amneziawg_backup_remote }}"
+  register: amneziawg_backup_members
+  changed_when: false
+
+- name: Выбрать точный путь серверного конфига (server/<basename>)
+  # Точное совпадение пути, а не wildcard: клиент с именем awg0 не должен
+  # подменять серверный конфиг (регрессия tests/test_restore_verification.yml).
+  ansible.builtin.set_fact:
+    amneziawg_server_conf_members: >-
+      {{ amneziawg_backup_members.stdout_lines
+         | select('search',
+                  '(^|/)server/'
+                  ~ ((amneziawg_conf_path | basename) | regex_escape)
+                  ~ '$')
+         | list }}
+
+- name: Assert — в бэкапе ровно один серверный конфиг
+  ansible.builtin.assert:
+    that: amneziawg_server_conf_members | length == 1
+    fail_msg: >-
+      В {{ amneziawg_backup_remote }} ожидался ровно один
+      server/{{ amneziawg_conf_path | basename }}, найдено
+      {{ amneziawg_server_conf_members | length }}. Restore не применён:
+      проверьте архив (files/README.md).
+
+- name: Блок извлечения и побайтового сравнения
+  block:
+    - name: Создать каталог временного эталона (0700)
+      # Владелец не задаётся: каталог создаётся процессом роли (root через
+      # become), а в unit-тесте — непривилегированным пользователем.
+      ansible.builtin.file:
+        path: "{{ amneziawg_verify_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Извлечь точный член архива  # noqa: command-instead-of-module
+      # Обоснование command-instead-of-module: имя члена вычислено из списка
+      # архива, unarchive с include потребовал бы статически заданных имён.
+      ansible.builtin.command:
+        cmd: >-
+          tar -xzf {{ amneziawg_backup_remote }}
+          -C {{ amneziawg_verify_dir }}
+          {{ amneziawg_server_conf_members[0] }}
+      changed_when: true
+
+    - name: Посчитать sha256 развёрнутого и эталонного конфигов
+      vars:
+        amneziawg_expected_path: >-
+          {{ amneziawg_verify_dir }}/{{
+          amneziawg_server_conf_members[0] | regex_replace('^\./', '') }}
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        checksum_algorithm: sha256
+      loop:
+        - "{{ amneziawg_conf_path }}"
+        - "{{ amneziawg_expected_path }}"
+      register: amneziawg_verify_stat
+
+    - name: Assert — restore применил серверный конфиг без изменений
+      ansible.builtin.assert:
+        that:
+          - amneziawg_verify_stat.results[0].stat.exists
+          - amneziawg_verify_stat.results[1].stat.exists
+          - >-
+            amneziawg_verify_stat.results[0].stat.checksum
+            == amneziawg_verify_stat.results[1].stat.checksum
+        fail_msg: >-
+          AWG-04 НАРУШЕН: {{ amneziawg_conf_path }} не совпадает с
+          {{ amneziawg_server_conf_members[0] }} из бэкапа. Причины: restore не
+          применился, применён другой архив или конфиг перезаписан после
+          restore. Снимок прежнего конфига:
+          {{ amneziawg_dir }}/awg0.conf.pre-restore.*
+  always:
+    - name: Удалить каталог эталона (содержит приватный ключ сервера)
+      ansible.builtin.file:
+        path: "{{ amneziawg_verify_dir }}"
+        state: absent
