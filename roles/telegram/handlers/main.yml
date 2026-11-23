@@ -1,0 +1,13 @@
+---
+# Порядок важен: сначала daemon-reload (если менялись юниты), затем перезапуск.
+# Ansible выполняет handler'ы в порядке объявления.
+- name: Перечитать юниты systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+# Перезапуск Telegram сервиса для применения новых маршрутов.
+- name: Применить маршруты Telegram
+  # oneshot + RemainAfterExit: restart выполняет скрипт повторно (idempotent).
+  ansible.builtin.systemd:
+    name: "{{ telegram_service_name }}.service"
+    state: restarted

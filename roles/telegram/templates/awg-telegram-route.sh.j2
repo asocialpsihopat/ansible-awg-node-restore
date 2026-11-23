@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# awg-telegram-route.sh — маршрутизация трафика Telegram через awg1
+# (ТЗ RT-TG-01..RT-TG-04). Вариант C: подкоманды up/down.
+#
+# Почему маршруты, а не привязка процесса к интерфейсу: SO_BINDTODEVICE через
+# socket_options в связке python-telegram-bot/httpx/asyncio на практике не
+# срабатывает (сокет всё равно уходит через основной uplink), хотя
+# `curl --interface` отрабатывает. Статические маршруты работают для ЛЮБОГО
+# процесса на сервере и не зависят от особенностей HTTP-библиотек.
+#
+# Отличие от оригинала: маршруты кладутся НЕ в main, а в отдельную таблицу
+# (TABLE) с ip rule на приоритете RULE_PREF (между endpoint-защитой и
+# РФ-правилом). Причина: Telegram заблокирован в РФ, его CIDRs попадают в
+# BGP-фид antifilter (таблица РФ) — в main-таблице они были бы перекрыты
+# правилом РФ (20000) и ушли через WARP вместо awg1. Таблица TABLE не содержит
+# default: пакеты, не попавшие в список, проходят к следующим правилам.
+#
+# Источник списка — официальный https://core.telegram.org/resources/cidr.txt;
+# каждый успешный запуск обновляет кэш. При недоступности источника
+# используется кэш, затем встроенный список (fallback на случай, когда сам
+# core.telegram.org недоступен без готового маршрута — «курица и яйцо»).
+#
+# Машиночитаемый статус (стиль NF-03): STATUS=ok|skip|fail component=telegram-route ...
+# Коды выхода: 0 — успех или осознанный skip, 1 — ошибка.
+set -euo pipefail
+
+ENV_PATH="${ENV_PATH:-{{ telegram_env_path }}}"
+# shellcheck source=/etc/default/awg-telegram-route
+[ -r "$ENV_PATH" ] && . "$ENV_PATH"
+
+AWG1_DEV="${AWG1_DEV:-{{ awg_client_interface | default('awg1') }}}"
+TABLE="${TABLE:-{{ telegram_table }}}"
+RULE_PREF="${RULE_PREF:-{{ telegram_rule_pref }}}"
+CIDR_URL="${CIDR_URL:-{{ telegram_cidr_url }}}"
+CACHE_FILE="${CACHE_FILE:-{{ telegram_cache_file }}}"
+FETCH_TIMEOUT="${FETCH_TIMEOUT:-{{ telegram_fetch_timeout }}}"
+
+# Встроенный fallback-список: официальный cidr.txt Telegram, снят при
+# vendoring (2026-11). Диапазоны меняются редко; свериться можно вручную
+# после появления маршрута (уже без ограничения доступа).
+FALLBACK_CIDRS="
+91.108.56.0/22
+91.108.4.0/22
+91.108.8.0/22
+91.108.16.0/22
+91.108.12.0/22
+149.154.160.0/20
+91.105.192.0/23
+91.108.20.0/22
+185.76.151.0/24
+"
+
+log() {
+    # Аргумент 1 — STATUS (ok|skip|fail), остальные — пары key=value.
+    local msg="STATUS=$1 component=telegram-route"
+    shift
+    msg="$msg $*"
+    echo "$msg"
+    if command -v systemd-cat >/dev/null 2>&1; then
+        systemd-cat -t awg-telegram-route -p info <<< "$msg" || true
+    fi
+    if command -v logger >/dev/null 2>&1; then
+        logger -t awg-telegram-route "$msg" || true
+    fi
+    # Обоснование || true: сбой телеметрии не должен ломать маршрутизацию.
+}
+
+die() {
+    log fail detail="$1"
+    exit 1
+}
+
+[ "$(id -u)" -eq 0 ] || die "требуется root"
+
+# Подкоманда: up (по умолчанию) или down
+SUBCMD="${1:-up}"
+
+case "$SUBCMD" in
+    down)
+        # Удалить правило и очистить таблицу
+        ip rule del pref "$RULE_PREF" 2>/dev/null || true
+        ip route flush table "$TABLE" 2>/dev/null || true
+        log ok subcommand=down detail="правило и таблица очищены"
+        exit 0
+        ;;
+    up)
+        # Продолжить с обычной логикой
+        ;;
+    *)
+        die "неизвестная подкоманда: $SUBCMD (ожидается up|down)"
+        ;;
+esac
+
+# RT-TG-03: таймер может сработать раньше подъёма туннеля (после reboot) —
+# это осознанный skip, а не ошибка; маршруты применит ExecStartPost при
+# подъёме awg1 или следующий запуск.
+if ! ip link show dev "$AWG1_DEV" >/dev/null 2>&1; then
+    log skip detail="интерфейс $AWG1_DEV отсутствует — туннель ещё не поднят"
+    exit 0
+fi
+
+mkdir -p "$(dirname "$CACHE_FILE")"
+
+source_kind=builtin
+if curl -fsS --max-time "$FETCH_TIMEOUT" "$CIDR_URL" -o "$CACHE_FILE.tmp"; then
+    # Валидация: принимаем только строки CIDRv4 — защита от мусора
+    # (HTML-заглушки, обрывы) в кэше; IPv6-строки пропускаются ниже.
+    if grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' "$CACHE_FILE.tmp"; then
+        mv -f "$CACHE_FILE.tmp" "$CACHE_FILE"
+        source_kind=network
+    else
+        rm -f "$CACHE_FILE.tmp"
+        log ok detail="ответ $CIDR_URL не похож на список CIDR — использую кэш/встроенный список"
+    fi
+else
+    rm -f "$CACHE_FILE.tmp" || true
+    # Обоснование || true: недоступность источника — ожидаемое состояние
+    # (частично изолированный сервер), покрывается кэшем/встроенным списком.
+fi
+
+cidr_source=""
+if [ "$source_kind" = network ]; then
+    cidr_source="$CACHE_FILE"
+elif [ -s "$CACHE_FILE" ]; then
+    source_kind=cache
+    cidr_source="$CACHE_FILE"
+fi
+
+applied=0
+apply_cidr() {
+    local cidr="$1"
+    # Пустые строки и IPv6 пропускаем (туннель awg1 — IPv4).
+    [ -z "$cidr" ] && return 0
+    [[ "$cidr" == *:* ]] && return 0
+    if ! [[ "$cidr" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]]; then
+        return 0
+    fi
+    # replace идемпотентен (RT-TG-04): повторный запуск не создаёт дубликатов.
+    ip route replace "$cidr" dev "$AWG1_DEV" table "$TABLE"
+    applied=$((applied + 1))
+}
+
+if [ -n "$cidr_source" ]; then
+    while read -r cidr; do apply_cidr "$cidr"; done < "$cidr_source"
+else
+    while read -r cidr; do apply_cidr "$cidr"; done <<< "$FALLBACK_CIDRS"
+fi
+
+# Правило добавляем, только если его нет (идемпотентность, аналог RT-05).
+if ! ip rule show | grep -Eq "^${RULE_PREF}:.*lookup ${TABLE}( |$)"; then
+    ip rule add pref "$RULE_PREF" lookup "$TABLE"
+fi
+
+[ "$applied" -gt 0 ] || die "ни одного маршрута не применено — список CIDR пуст?"
+
+log ok source="$source_kind" routes="$applied" table="$TABLE" dev="$AWG1_DEV"

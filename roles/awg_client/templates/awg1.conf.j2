@@ -1,0 +1,66 @@
+{# awg1.conf.j2 — трансформация исходного конфига awg1 для деплоя
+# Источник: awg_client_conf_content (содержимое files/awg1.conf из секретов)
+# Логика:
+# 1. Парсим конфиг на секции [Interface] и [Peer]
+# 2. В секции [Interface]:
+#    - Удаляем все строки "DNS = ..."
+#    - Добавляем "Table = off" (если нет)
+#    - Сохраняем ВСЕ параметры обфускации verbatim (Jc, Jmin, Jmax, S1-S4, H1-H4, I1-I5,
+#      HeaderProtectionKey, ContentPaddingAddition, RandomTrailers, и любые будущие)
+#    - Добавляем PostUp/PreDown для base cascade + MASQUERADE + FORWARD
+# 3. Секцию [Peer] оставляем без изменuos
+#}
+
+{# Используем namespace для изменения переменных внутри цикла #}
+{% set ns = namespace(interface_lines=[], peer_lines=[], in_interface=true, in_peer=false) %}
+
+{% for line in awg_client_conf_content.split('\n') %}
+{%   if line.strip() == '[Interface]' %}
+{%     set ns.in_interface = true %}
+{%     set ns.in_peer = false %}
+{%     set ns.interface_lines = ns.interface_lines + [line] %}
+{%   elif line.strip() == '[Peer]' %}
+{%     set ns.in_interface = false %}
+{%     set ns.in_peer = true %}
+{%     set ns.peer_lines = ns.peer_lines + [line] %}
+{%   elif ns.in_interface %}
+{%     if not line.strip().startswith('DNS =') %}
+{%       set ns.interface_lines = ns.interface_lines + [line] %}
+{%     endif %}
+{%   elif ns.in_peer %}
+{%     set ns.peer_lines = ns.peer_lines + [line] %}
+{%   else %}
+{%     set ns.interface_lines = ns.interface_lines + [line] %}
+{%   endif %}
+{% endfor %}
+
+{% if not ns.interface_lines | select('search', '^Table\s*=\s*off') | list %}
+{%   set ns.interface_lines = ns.interface_lines + ['Table = off'] %}
+{% endif %}
+
+{% set postup_block = [
+'PostUp = ip rule del iif awg0 lookup 100 2>/dev/null || true; ip rule add iif awg0 lookup 100 priority 100',
+'PostUp = ip rule del to ' ~ awg1_endpoint_ip ~ '/32 lookup main 2>/dev/null || true; ip rule add to ' ~ awg1_endpoint_ip ~ '/32 lookup main priority 10000',
+'PostUp = ip route replace default dev %i table 100',
+'PostUp = iptables -t nat -C POSTROUTING -s ' ~ awg0_network ~ ' -o %i -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s ' ~ awg0_network ~ ' -o %i -j MASQUERADE',
+'PostUp = iptables -C FORWARD -i awg0 -o %i -j ACCEPT 2>/dev/null || iptables -I FORWARD -i awg0 -o %i -j ACCEPT',
+'PostUp = iptables -C FORWARD -i %i -o awg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I FORWARD -i %i -o awg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT',
+'PreDown = ip rule del iif awg0 lookup 100 2>/dev/null || true',
+'PreDown = ip rule del to ' ~ awg1_endpoint_ip ~ '/32 lookup main 2>/dev/null || true',
+'PreDown = ip route flush table 100',
+'PreDown = iptables -t nat -D POSTROUTING -s ' ~ awg0_network ~ ' -o %i -j MASQUERADE 2>/dev/null || true',
+'PreDown = iptables -D FORWARD -i awg0 -o %i -j ACCEPT 2>/dev/null || true',
+'PreDown = iptables -D FORWARD -i %i -o awg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || true'
+] %}
+
+{% for pline in postup_block %}
+{%   set ns.interface_lines = ns.interface_lines + [pline] %}
+{% endfor %}
+
+{% for line in ns.interface_lines %}
+{{ line }}
+{% endfor %}
+
+{% for line in ns.peer_lines %}
+{{ line }}
+{% endfor %}

@@ -48,6 +48,7 @@ ansible.log
 molecule/*/tmp/          # рабочие каталоги molecule
 .molecule/               # кэш molecule (платформенные матрицы)
 pre-commit.log
+.ansible/                # ansible collection cache
 
 # --- Редакторы и ОС ---
 .idea/

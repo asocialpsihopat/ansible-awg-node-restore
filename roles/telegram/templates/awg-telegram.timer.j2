@@ -1,0 +1,15 @@
+# Периодическое обновление маршрутов Telegram (ТЗ RT-TG-03).
+# OnBootSec — маршруты не персистентны: после reboot их нет, пока туннель
+# не поднят и скрипт не отработал. OnUnitActiveSec — обновление официального
+# списка CIDR Telegram (список меняется со временем, период {{ telegram_interval }}).
+[Unit]
+Description=Периодическое применение маршрутов Telegram через awg1
+
+[Timer]
+OnBootSec={{ telegram_boot_delay }}
+OnUnitActiveSec={{ telegram_interval }}
+RandomizedDelaySec={{ telegram_random_delay_sec }}
+Unit={{ telegram_service_name }}
+
+[Install]
+WantedBy=timers.target

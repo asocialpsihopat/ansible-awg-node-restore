@@ -1,0 +1,165 @@
+---
+# Роль telegram — маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04).
+# Вариант C: up/down подкоманды, drop-in ExecStartPost для awg-quick@awg1, timer 4h.
+# Базовый каскад (RT-01..RT-06) перенесён в PostUp/PreDown awg1.conf и warp.conf.
+
+- name: Assert — таблица и приоритет Telegram не конфликтуют с системными
+  ansible.builtin.assert:
+    that:
+      - telegram_table not in [0, 253, 254, 255]
+      - telegram_table != 100  # awg1 base table
+      - telegram_table != 200  # WARP RF table
+      - telegram_rule_pref > 0
+      - telegram_rule_pref < routing_rf_pref | default(50)      # Telegram выше приоритета WARP RF
+      - telegram_rule_pref < routing_base_pref | default(100)   # Telegram выше приоритета Base
+      - telegram_rule_pref < routing_rule_pref_endpoint | default(10000)  # Telegram выше приоритета endpoint
+    fail_msg: >-
+      Правило Telegram (pref={{ telegram_rule_pref }}) должно иметь высший приоритет
+      (меньшее число) чем WARP RF ({{ routing_rf_pref | default(50) }}), Base awg1
+      ({{ routing_base_pref | default(100) }}) и endpoint ({{ routing_rule_pref_endpoint | default(10000) }}).
+      Текущий каскад: Telegram(25) < WARP RF(50) < Base(100) < Endpoint(10000).
+
+- name: Установить curl (используется скриптом для cidr.txt)
+  ansible.builtin.package:
+    name: curl
+    state: present
+
+- name: Ветвь включённой Telegram-маршрутизации (RT-TG-01, enabled)
+  when: telegram_enabled | bool
+  block:
+    - name: Каталог кэша списка Telegram
+      ansible.builtin.file:
+        path: "{{ telegram_state_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Развернуть окружение скрипта /etc/default/awg-telegram-route
+      ansible.builtin.template:
+        src: awg-telegram.env.j2
+        dest: "{{ telegram_env_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Применить маршруты Telegram
+
+    - name: Развернуть скрипт awg-telegram-route.sh
+      ansible.builtin.template:
+        src: awg-telegram-route.sh.j2
+        dest: "{{ telegram_script_path }}"
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Применить маршруты Telegram
+
+    - name: Развернуть systemd-юнит awg-telegram-route.service
+      ansible.builtin.template:
+        src: awg-telegram.service.j2
+        dest: /etc/systemd/system/{{ telegram_service_name }}.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Применить маршруты Telegram
+
+    - name: Развернуть systemd-таймер awg-telegram-route.timer (RT-TG-03)
+      ansible.builtin.template:
+        src: awg-telegram.timer.j2
+        dest: /etc/systemd/system/{{ telegram_service_name }}.timer
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Перечитать юниты systemd
+
+    - name: Создать каталог drop-in для awg-quick@awg1 (как в роли awg_client)
+      ansible.builtin.file:
+        path: "{{ telegram_dropin_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Развернуть drop-in awg-quick@awg1 с ExecStartPost (RT-TG-04)
+      ansible.builtin.template:
+        src: awg-telegram-dropin.conf.j2
+        dest: "{{ telegram_dropin_dir }}/{{ telegram_dropin_file }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Перечитать юниты systemd
+
+    - name: Применить отложенные handler'ы (daemon-reload) до старта таймера
+      ansible.builtin.meta: flush_handlers
+
+    - name: Запустить awg-telegram-route.service (применить маршруты сейчас)
+      # Юнит статический (запускается таймером и ExecStartPost), поэтому
+      # enabled не требуется — только старт для немедленного применения.
+      ansible.builtin.systemd:
+        name: "{{ telegram_service_name }}.service"
+        state: started
+
+    - name: Включить и запустить awg-telegram-route.timer
+      ansible.builtin.systemd:
+        name: "{{ telegram_service_name }}.timer"
+        enabled: true
+        state: started
+
+- name: Ветвь выключенной Telegram-маршрутизации (гарантированная очистка)
+  when: not (telegram_enabled | bool)
+  block:
+    - name: Проверить наличие таймера Telegram (только чтение)
+      ansible.builtin.stat:
+        path: /etc/systemd/system/{{ telegram_service_name }}.timer
+      register: telegram_timer_stat
+
+    - name: Остановить и отключить таймер Telegram
+      ansible.builtin.systemd:
+        name: "{{ telegram_service_name }}.timer"
+        enabled: false
+        state: stopped
+      when: telegram_timer_stat.stat.exists
+
+    - name: Показать текущие ip rule (только чтение)
+      ansible.builtin.command: ip rule show
+      changed_when: false
+      check_mode: false
+      register: telegram_rules_out
+
+    - name: Удалить правило Telegram
+      ansible.builtin.command: ip rule del pref {{ telegram_rule_pref }}
+      when: >-
+        telegram_rules_out.stdout
+        is search('^' ~ telegram_rule_pref ~ ':', multiline=True)
+      changed_when: true
+
+    - name: Показать маршруты таблицы Telegram (только чтение)
+      ansible.builtin.command: ip route show table {{ telegram_table }}
+      changed_when: false
+      check_mode: false
+      register: telegram_routes_out
+      failed_when: >-
+        telegram_routes_out.rc != 0
+        and 'FIB table does not exist' not in telegram_routes_out.stderr
+
+    - name: Очистить таблицу маршрутов Telegram
+      ansible.builtin.command: ip route flush table {{ telegram_table }}
+      when: >-
+        telegram_routes_out.rc == 0
+        and (telegram_routes_out.stdout | trim | length > 0)
+      changed_when: true
+
+    - name: Удалить артефакты Telegram-маршрутизации
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ telegram_dropin_dir }}/{{ telegram_dropin_file }}"
+        - /etc/systemd/system/{{ telegram_service_name }}.service
+        - /etc/systemd/system/{{ telegram_service_name }}.timer
+        - "{{ telegram_script_path }}"
+        - "{{ telegram_env_path }}"
+        - "{{ telegram_state_dir }}"
+      notify: Перечитать юниты systemd
+
+    - name: Применить отложенные handler'ы (daemon-reload) после удаления юнитов
+      ansible.builtin.meta: flush_handlers

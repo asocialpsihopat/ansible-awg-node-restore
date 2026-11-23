@@ -1,0 +1,51 @@
+---
+# Роль telegram — маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04).
+# Вариант C: up/down подкоманды, drop-in ExecStartPost для awg-quick@awg1, timer 4h.
+# Базовый каскад (RT-01..RT-06) перенесён в PostUp/PreDown awg1.conf и warp.conf.
+
+# --- Пользовательские (инвентарные) переменные ---
+# Объявлены в group_vars/all/main.yml (раздел Routing):
+# awg_telegram_route_enabled: true
+# awg_telegram_route_interval: "4h"
+
+# --- Внутренние значения роли с префиксом telegram_ ---
+telegram_enabled: "{{ awg_telegram_route_enabled | default(true) }}"
+telegram_interval: "{{ awg_telegram_route_interval | default('4h') }}"
+
+# Имя systemd-юнита и пути.
+telegram_service_name: awg-telegram-route
+telegram_script_path: /usr/local/bin/awg-telegram-route.sh
+telegram_env_path: /etc/default/awg-telegram-route
+telegram_state_dir: /var/lib/awg-telegram
+telegram_cache_file: "{{ telegram_state_dir }}/telegram-cidr.txt"
+
+# Официальный список CIDR Telegram; кэшируется при каждом успешном запуске.
+telegram_cidr_url: https://core.telegram.org/resources/cidr.txt
+# Таймаут скачивания, сек.
+telegram_fetch_timeout: 8
+
+# Отдельная таблица + ip rule (НЕ маршруты в main!).
+# Telegram заблокирован в РФ, его CIDRs попадают в BGP-фид antifilter
+# (таблица 200, pref 50): без перехвата трафик ушёл бы через WARP.
+# Таблица Telegram НЕ содержит default — нематч-пакеты проходят к следующим правилам.
+telegram_table: 102
+# Приоритет правила берётся из group_vars/all/main.yml (routing_telegram_pref: 25).
+# Каскад приоритетов: Telegram (25) < WARP RF (50) < Base awg1 (100).
+telegram_rule_pref: "{{ routing_telegram_pref | default(25) }}"
+
+# Периодичность запуска (RT-TG-03).
+# OnBootSec — маршруты не персистентны и пропадают при перезагрузке
+# и при падении/рестарте awg1 (Table = off, CL-02).
+# OnUnitActiveSec — обновление списка CIDR (Telegram меняет диапазоны редко).
+telegram_boot_delay: "3min"
+telegram_random_delay_sec: 120
+
+# Drop-in для awg-quick@awg1 (RT-TG-04): применять маршруты сразу после подъёма
+# туннеля, не дожидаясь таймера — рестарт awg1 watchdog'ом не должен оставлять
+# бота без Telegram на срок до 4 ч.
+telegram_dropin_dir: /etc/systemd/system/awg-quick@awg1.service.d
+telegram_dropin_file: telegram-routes.conf
+
+# Клиентская сеть awg0 (для NAT в PostUp awg1 — не используется здесь, но
+# может понадобиться для консистентности переменных).
+telegram_awg0_network: "{{ awg0_network | default('10.13.1.0/24') }}"

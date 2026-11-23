@@ -9,3 +9,4 @@ exclude_paths:
   - .git
   - molecule/*/tmp
   - files
+  - group_vars/all/vault.yml  # зашифрованный vault, не валидируем yaml

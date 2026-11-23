@@ -1,0 +1,78 @@
+---
+# Подготовка контейнера: dummy-интерфейсы awg0/awg1/warp + фикстура РФ-маршрута.
+# В контейнере реальных туннелей нет — dummy-интерфейсы имитируют их наличие,
+# чтобы проверить именно ЛОГИКУ правил и таблиц, а не работу WireGuard.
+- name: Подготовка
+  hosts: all
+  tasks:
+    - name: Обновить кэш apt
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 600
+
+    - name: Установить iproute2 и iptables
+      ansible.builtin.package:
+        name:
+          - iproute2
+          - iptables
+        state: present
+
+    - name: Создать dummy-интерфейсы awg0 (клиенты) и awg1 (туннель)
+      ansible.builtin.command:
+        cmd: ip link add {{ item }} type dummy
+        creates: "/sys/class/net/{{ item }}"
+      loop:
+        - awg0
+        - awg1
+        - warp
+
+    - name: Поднять dummy-интерфейсы
+      ansible.builtin.command:
+        cmd: ip link set {{ item }} up
+      loop:
+        - awg0
+        - awg1
+        - warp
+      # Обоснование: установка up на уже поднятый линк ничего не меняет —
+      # команда по природе идемпотентна, changed=True от ansible лжив.
+      changed_when: false
+
+    - name: Адрес awg0 (клиентская сеть, src для ip route get)
+      ansible.builtin.command:
+        cmd: ip addr add 10.13.1.1/24 dev awg0
+      # Повторный add вернёт ошибку «File exists» — это ожидаемое состояние.
+      register: awg0_addr
+      changed_when: awg0_addr.rc == 0
+      failed_when: >-
+        awg0_addr.rc != 0 and 'File exists' not in awg0_addr.stderr
+      vars:
+        awg0_network: "10.13.1.0/24"
+        awg0_server_ip: "10.13.1.1"
+
+    - name: Фикстура РФ-префикса в таблице BGP-фида (заполняет BIRD в production)
+      ansible.builtin.command:
+        cmd: ip route replace 5.255.255.242/32 dev warp table 200
+      changed_when: true
+
+    # Endpoint protection (RT-06): защита от петли — endpoint AWG1 в main table.
+    # В production это делает роль awg_client; здесь добавляем вручную для тестов.
+    - name: Правило защиты от петли (endpoint AWG1 → main)
+      ansible.builtin.command:
+        cmd: ip rule add to 203.0.113.10/32 lookup main priority 10000
+      changed_when: true
+
+    - name: Каталог тестовых фикстур (Telegram CIDR)
+      ansible.builtin.file:
+        path: /usr/share/awg-test
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Скопировать фикстуру списка CIDR Telegram
+      ansible.builtin.copy:
+        src: telegram-cidr.txt
+        dest: /usr/share/awg-test/telegram-cidr.txt
+        owner: root
+        group: root
+        mode: "0644"
