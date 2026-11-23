@@ -37,7 +37,7 @@ STATE_DIR="${STATE_DIR:-/root/awg}"
 MAX_REBOOTS="${MAX_REBOOTS:-2}"
 REBOOT_SHIM_DIR="${REBOOT_SHIM_DIR:-/usr/local/lib/awg-provision/no-reboot}"
 LOG_FILE="${LOG_FILE:-/var/log/awg-provision.log}"
-INSTALL_FLAGS="${INSTALL_FLAGS:---yes}"
+INSTALL_FLAGS="${INSTALL_FLAGS:---yes --mobile}"
 
 readonly RC_OK=0
 readonly RC_FAIL=1
