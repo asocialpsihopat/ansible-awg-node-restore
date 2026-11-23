@@ -1,13 +1,18 @@
 ---
 # Точка входа. Порядок ролей зафиксирован ТЗ (раздел 9) — не менять без причины.
+# telegram ПЕРЕД awg_client: drop-in для awg-quick@awg1 (ExecStartPost)
+# должен быть создан ДО первого старта awg1, иначе маршруты Telegram
+# не применятся сразу после подъёма туннеля (RT-TG-04).
+# Базовый каскад маршрутизации (RT-01..RT-06) реализован через PostUp/PreDown
+# в awg1.conf и warp.conf (не через отдельный скрипт awg-routing.sh).
 - name: Развёртывание и миграция VPN-сервера
   hosts: entry
   become: true
   roles:
     - role: amneziawg
+    - role: telegram
     - role: awg_client
     - role: warp
-    - role: routing
     - role: dnsmasq
     - role: healthcheck
     - role: awgram
