@@ -16,10 +16,21 @@
       Выключите warp_bird_feed_enabled, если фид не нужен.
   when: warp_bird_feed_enabled | bool
 
+- name: Обновить кэш apt (нужен для bird2 в Debian 13)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: warp_bird_feed_enabled | bool
+  # Обоснование: bird2 в Debian 13 (trixie) может отсутствовать в кэше
+  # на свежесброшенной VPS; WARP-RU.md (шаг 4) явно указывает
+  # "apt update && apt install -y bird2". Отдельная задача apt —
+  # идиоматичный аналог, cache_valid_time избегает лишних обновлений.
+
 - name: Установить пакеты (bird2, curl)
   ansible.builtin.package:
     name: "{{ warp_packages }}"
     state: present
+  when: warp_bird_feed_enabled | bool
 
 # --- Форвардинг и rp_filter (каскад) ---
 
@@ -187,12 +198,16 @@
   # Обоснование: bird -p — единственный способ проверить синтаксис BIRD.
   when: warp_bird_feed_enabled | bool
 
-- name: Включить BIRD
+- name: Включить и перезапустить BIRD (подхватить новый конфиг)
   ansible.builtin.systemd:
     name: "{{ warp_bird_service }}"
     enabled: true
-    state: started
+    state: restarted
   when: warp_bird_feed_enabled | bool
+  # Обоснование: WARP-RU.md (шаг 4) явно делает "systemctl restart bird"
+  # после enable. state: restarted гарантирует загрузку нового конфига
+  # ДО проверки BGP-сессии ниже. Handler "Перезапустить BIRD" также
+  # сработает в конце плейбука — повторный restart безвреден.
 
 - name: Проверить Established BGP-сессии (наблюдаемость WR-02)
   when: warp_bird_feed_enabled | bool
