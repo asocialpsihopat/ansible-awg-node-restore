@@ -55,7 +55,8 @@ bgp_state() {
 
 route_count() {
     # Таблица может ещё не существовать (rc 2, пустой вывод) — это 0 маршрутов.
-    ip -4 route show table "${BGP_TABLE:-10003}" 2>/dev/null | wc -l | tr -d ' '
+    # BGP_TABLE теперь берётся из routing_rf_table (200), а не 10003.
+    ip -4 route show table "${BGP_TABLE:-200}" 2>/dev/null | wc -l | tr -d ' '
 }
 
 state=$(bgp_state)

@@ -131,6 +131,31 @@
         path: "{{ awgram_installer_path }}"
         state: absent
 
+    # --- ACL для manage-скрипта в hardened-режиме ---
+    # Upstream install.sh ставит ACL только на clients_dir, но не на сам
+    # manage-скрипт и его родительские каталоги. awgram-user должен иметь
+    # доступ к скрипту для выполнения через sudoers. Путь может быть
+    # /root/awg/... — нужно выставить ACL на весь путь (включая /root).
+    - name: Выставить ACL на manage-скрипт для awgram (hardened)
+      ansible.builtin.command:
+        cmd: setfacl -m "u:{{ awgram_system_user }}:rx" "{{ awgram_manage_script }}"
+      changed_when: false
+      failed_when: false
+      when: awgram_mode == "hardened"
+
+    - name: Выставить ACL на все родительские каталоги manage-скрипта для awgram (hardened)
+      ansible.builtin.shell:
+        cmd: >
+          set -e;
+          p="{{ awgram_manage_script }}";
+          while p=$(dirname "$p"); do
+            [ "$p" = "/" ] && break;
+            setfacl -m "u:{{ awgram_system_user }}:rx" "$p" 2>/dev/null || true;
+          done
+      changed_when: false
+      failed_when: false
+      when: awgram_mode == "hardened"
+
 # --- Проверка результата установки (BOT-01/BOT-02) ---
 
 - name: Проверить артефакты установки awgram

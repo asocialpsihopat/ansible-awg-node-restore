@@ -4,14 +4,16 @@
 - name: Assert — данные BGP-сессии заданы, если фид включён
   ansible.builtin.assert:
     that:
-      - warp_bird_router_id | default('') | length > 0
+      - warp_bird_router_id != omit and warp_bird_router_id | length > 0
       - warp_bird_neighbor_ip | default('') | length > 0
     fail_msg: >-
-      warp_bird_feed_enabled=true, но не заданы warp_bird_router_id /
-      warp_bird_neighbor_ip (router id по умолчанию берётся из
-      ansible_default_ipv4 — проверьте внешний IP). Данные выдаёт кабинет
-      antifilter.network после регистрации. Выключите warp_bird_feed_enabled,
-      если фид не нужен.
+      warp_bird_feed_enabled=true, но не задан warp_bird_router_id /
+      warp_bird_neighbor_ip.
+      warp_bird_router_id ДОЛЖЕН БЫТЬ ВНЕШНИМ (публичным) IP сервера.
+      НЕ используйте ansible_default_ipv4.address (это внутренний IP).
+      Укажите в inventory/vault (host_vars или group_vars/all/vault.yml).
+      Данные выдаёт кабинет antifilter.network после регистрации.
+      Выключите warp_bird_feed_enabled, если фид не нужен.
   when: warp_bird_feed_enabled | bool
 
 - name: Установить пакеты (bird2, curl)
@@ -195,7 +197,9 @@
 - name: Проверить Established BGP-сессии (наблюдаемость WR-02)
   when: warp_bird_feed_enabled | bool
   ansible.builtin.command:
-    cmd: birdc show protocols antifilter
+    # BIRD 2.x: `show protocol <name>` (singular) — эффективнее.
+    # Работает после перезапуска BIRD с применённым конфигом.
+    cmd: birdc show protocol antifilter
   register: warp_bird_protocols
   changed_when: false
   failed_when: false

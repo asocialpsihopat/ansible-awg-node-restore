@@ -9,9 +9,13 @@
 - name: Проверить бэкап awg0 на контроллере (хэш для идемпотентности AWG-04)
   # Выполняется всегда (даже при amneziawg_restore_backup=false), чтобы
   # дальше не было обращений к несуществующему результату skipped-задачи.
+  # follow: true — обязательно, так как бэкап в files/ — симлинк на ~/secrets/;
+  # без follow stat видит симлинк, не вычисляет checksum, и шаблон падает
+  # с AttributeError (amneziawg_backup_stat.stat.checksum отсутствует).
   ansible.builtin.stat:
     path: "{{ amneziawg_backup_src }}"
     checksum_algorithm: sha256
+    follow: true
   delegate_to: localhost
   become: false
   register: amneziawg_backup_stat

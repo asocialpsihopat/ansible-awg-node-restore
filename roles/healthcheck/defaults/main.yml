@@ -11,10 +11,10 @@ healthcheck_lib_dir: /usr/local/lib/awg-health
 healthcheck_config_path: /etc/default/awg-health
 healthcheck_state_dir: "{{ awg_health_dir }}"
 
-# Скрипт переключения маршрутов (роль routing; вызывается немедленно
-# при смене живости WARP — RT-02/RT-04). Его exit code проверяется:
-# молчаливое «переключение не удалось» недопустимо.
-healthcheck_routing_script: "{{ routing_script_path | default('/usr/local/bin/awg-routing.sh') }}"
+# Скрипт переключения маршрутов УДАЛЁН: check-warp.sh теперь использует
+# прямое управление ip rule (switch_routing fallback/warp) без внешнего скрипта.
+# Переменная оставлена для обратной совместимости (не используется).
+healthcheck_routing_script: ""
 
 # Сервисы. ПРИМЕЧАНИЕ: ТЗ HC-W3 упоминает awg-quick@warp, а acceptance-критерий
 # №1 — wg-quick@warp (нативный WireGuard, WR-01). По acceptance берём wg-quick;

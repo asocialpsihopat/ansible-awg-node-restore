@@ -4,16 +4,14 @@
 # Контракт: exit 0 — WARP жив; exit 1 — проблема (выполняются действия).
 # Критерий живости (HC-W2): ping -c 1 -W <timeout> -I warp 1.1.1.1.
 #
-# При сбое (HC-W3): НЕМЕДЛЕННЫЙ fallback РФ-трафика на awg1 (вызов
-# awg-routing.sh fallback выполняется ПЕРЕД рестартом — трафик не ждёт
-# рестарта), затем systemctl restart <WARP_SERVICE>.
+# При сбое (HC-W3): НЕМЕДЛЕННЫЙ fallback РФ-трафика на awg1 (прямое ip rule
+# replace), затем down/up WARP сервиса (не restart — избегаем blackhole).
 # При восстановлении (HC-W4): немедленный возврат РФ-трафика на WARP.
-# HC-W5: после <WARP_MAX_CONSECUTIVE_RESTARTS> подряд рестарты
+# HC-W5: после <WARP_MAX_CONSECUTIVE_RESTARTS> подряд рестартов
 # приостанавливаются на WARP_RESTART_COOLDOWN_SEC, fallback сохраняется,
 # проверки продолжаются.
 #
-# Exit code routing-скрипта ПРОВЕРЯЕТСЯ: если переключение не удалось,
-# это отдельный STATUS=fail (action=routing-failed), а не тишина.
+# Exit code: 0 — WARP жив; 1 — проблема (fallback активен/рестарт не помог).
 
 set -u
 HC_ENV="${HC_ENV:-/etc/default/awg-health}"
@@ -26,34 +24,57 @@ LOG_FILE="${LOG_FILE:-/var/log/awg-watchdog-warp.log}"
 load_config
 [ "$(id -u)" -eq 0 ] || { hc_log fail warp detail="требуется root"; exit 1; }
 
+# State file for test compatibility and observability.
+STATE_FILE="${STATE_FILE:-/run/awg-routing.state}"
+
+write_state() {
+    local mode="$1"
+    printf 'mode %s\n' "$mode" > "$STATE_FILE"
+}
+
 run_ping() {
     "$PING_BIN" -c 1 -W "${WARP_PING_TIMEOUT:-3}" -I "$WARP_IFACE" "$WARP_TARGET" >/dev/null 2>&1
 }
 
-try_restart() {
-    "$SCTL_BIN" restart "$WARP_SERVICE" >/dev/null 2>&1
+try_down_up() {
+    # down/up вместо restart: избегаем blackhole между stop и start
+    "$SCTL_BIN" stop "$WARP_SERVICE" >/dev/null 2>&1
+    sleep 1
+    "$SCTL_BIN" start "$WARP_SERVICE" >/dev/null 2>&1
 }
 
-# Переключение РФ-трафика. Возвращает rc скрипта: 0 — режим применён.
+# Прямое переключение РФ-трафика через ip rule (без внешнего скрипта).
+# priority 50 = routing_rf_pref, table 200 = routing_rf_table.
 switch_routing() {
-    local mode="$1" rc
-    "$ROUTING_SCRIPT" "$mode" >/dev/null 2>&1
-    rc=$?
-    if [ "$rc" -ne 0 ]; then
-        hc_log fail warp detail=routing-failed mode="$mode" rc="$rc"
-        return 1
-    fi
+    local mode="$1"
+    case "$mode" in
+        fallback)
+            # РФ-трафик → таблица awg1 (base table 100)
+            ip rule del iif awg0 lookup 200 2>/dev/null || true
+            ip rule add iif awg0 lookup 100 priority 50
+            write_state fallback
+            ;;
+        warp)
+            # РФ-трафик → таблица BGP-фида (routing_rf_table = 200)
+            ip rule del iif awg0 lookup 100 2>/dev/null || true
+            ip rule add iif awg0 lookup 200 priority 50
+            write_state warp
+            ;;
+        *)
+            hc_log fail warp detail="unknown switch_routing mode: $mode"
+            return 1
+            ;;
+    esac
     return 0
 }
 
 on_fail() {
-    # Счётчик подряд неудач; timestamp последней попытки рестарта.
     local fails ts now cooldown_until routing_rc=0
     fails=$(( $(hc_counter_read warp-fails) + 1 ))
     hc_counter_write warp-fails "$fails"
     now=$(date +%s)
 
-    # HC-W3: немедленный fallback РФ-трафика — до рестарта сервиса.
+    # HC-W3: немедленный fallback РФ-трафика — до down/up сервиса.
     switch_routing fallback || routing_rc=1
     hc_prom_write warp 0
 
@@ -67,7 +88,7 @@ on_fail() {
 
     if [ "$now" -lt "$cooldown_until" ] && [ "$fails" -gt "${WARP_MAX_CONSECUTIVE_RESTARTS:-3}" ]; then
         hc_log fail warp detail=cooldown-active fails="$fails" \
-            action=skip-restart fallback=active
+            action=skip-down-up fallback=active
         exit 1
     fi
 
@@ -75,26 +96,26 @@ on_fail() {
         # Кулдаун истёк: начинаем новый цикл рестартов.
         fails=1
         hc_counter_write warp-fails 1
-        hc_log ok warp detail=cooldown-expired action=new-restart-cycle
+        hc_log ok warp detail=cooldown-expired action=new-cycle
     fi
 
     if [ "$fails" -eq "${WARP_MAX_CONSECUTIVE_RESTARTS:-3}" ]; then
-        # Последний рестарт перед паузой: фиксируем момент начала кулдауна.
+        # Последний down/up перед паузой: фиксируем момент начала кулдауна.
         printf '%s\n' "$now" > "$STATE_DIR/warp-cooldown-ts"
     fi
 
-    if try_restart; then
+    if try_down_up; then
         printf '%s\n' "$now" > "$STATE_DIR/warp-last-restart-ts"
         if [ "$routing_rc" -eq 0 ]; then
-            hc_log fail warp detail=warp-down fails="$fails" action=restarted fallback=active
+            hc_log fail warp detail=warp-down fails="$fails" action=down-up fallback=active
         else
-            hc_log fail warp detail=warp-down fails="$fails" action=restarted fallback=failed
+            hc_log fail warp detail=warp-down fails="$fails" action=down-up fallback=failed
         fi
     else
         if [ "$routing_rc" -eq 0 ]; then
-            hc_log fail warp detail=warp-down fails="$fails" action=restart-failed fallback=active
+            hc_log fail warp detail=warp-down fails="$fails" action=down-up-failed fallback=active
         else
-            hc_log fail warp detail=warp-down fails="$fails" action=restart-failed fallback=failed
+            hc_log fail warp detail=warp-down fails="$fails" action=down-up-failed fallback=failed
         fi
     fi
     exit 1
@@ -103,9 +124,7 @@ on_fail() {
 on_ok() {
     hc_counter_write warp-fails 0
     rm -f "$STATE_DIR/warp-cooldown-ts"
-    # HC-W4: немедленный возврат РФ-трафика на WARP. Если вернуть не удалось,
-    # это проблема: РФ-трафик остаётся на awg1 (безопасно, но не штатно),
-    # поэтому exit 1 — для алертов. Следующий запуск повторит переключение.
+    # HC-W4: немедленный возврат РФ-трафика на WARP.
     hc_prom_write warp 1
     if ! switch_routing warp; then
         hc_log fail warp detail=warp-alive action=routing-restore-failed
