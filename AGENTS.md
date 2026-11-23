@@ -14,7 +14,9 @@ Telegram-бот `awgram`. Предназначен для публикации
 в публичном репозитории GitHub (этапы: локально → Forgejo → GitHub).
 
 Порядок ролей в `site.yml` (не менять без явной причины):
-`amneziawg` → `awg_client` → `warp` → `routing` → `dnsmasq` → `healthcheck` → `awgram`.
+`amneziawg` → `telegram` → `awg_client` → `warp` → `dnsmasq` → `healthcheck` → `awgram`.
+Отдельной роли `routing` нет: базовый каскад RT-01..RT-06 реализован через
+PostUp/PreDown в `awg1.conf` и `warp.conf`, маршруты Telegram — в роли `telegram`.
 
 ## Критические инварианты (нарушение = провал задачи)
 

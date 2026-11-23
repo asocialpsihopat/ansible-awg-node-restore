@@ -43,21 +43,64 @@ try_down_up() {
     "$SCTL_BIN" start "$WARP_SERVICE" >/dev/null 2>&1
 }
 
+# Константы каскада — из group_vars (единый источник, раздел 3.4 ТЗ):
+#   BASE_TABLE/BASE_PREF — базовое правило awg1 для НЕ-РФ трафика клиентов (RT-03);
+#   RF_TABLE/RF_PREF     — правило РФ-трафика (RT-01/RT-02), им управляет watchdog.
+BASE_TABLE={{ routing_base_table }}
+BASE_PREF={{ routing_base_pref }}
+RF_TABLE={{ routing_rf_table }}
+RF_PREF={{ routing_rf_pref }}
+
+rule_exists() {
+    # $1 — таблица, $2 — priority. Строго iif awg0 lookup <таблица>.
+    ip rule show | grep -Eq "^[[:space:]]*${2}:[[:space:]]+from all iif awg0 lookup ${1}([[:space:]]|$)"
+}
+
+ensure_rule() {
+    # $1 — таблица, $2 — priority. Идемпотентно (RT-05): не плодит дубликаты
+    # и не удаляет чужие/базовые правила.
+    if rule_exists "$1" "$2"; then
+        return 0
+    fi
+    ip rule add iif awg0 lookup "$1" priority "$2"
+}
+
 # Прямое переключение РФ-трафика через ip rule (без внешнего скрипта).
-# priority 50 = routing_rf_pref, table 200 = routing_rf_table.
+# ВАЖНО: любое `ip rule del` выполняется со строгими lookup+priority.
+# Удаление без priority (`ip rule del iif awg0 lookup <base>`) снимает ОДНО
+# подходящее правило — и при отсутствии временного fallback-правила задевает
+# базовое правило awg1 (BASE_PREF), из-за чего НЕ-РФ трафик клиентов уходит
+# мимо awg1 (регрессия RT-03).
 switch_routing() {
     local mode="$1"
     case "$mode" in
         fallback)
-            # РФ-трафик → таблица awg1 (base table 100)
-            ip rule del iif awg0 lookup 200 2>/dev/null || true
-            ip rule add iif awg0 lookup 100 priority 50
+            # HC-W3/RT-02: РФ-трафик → базовое правило awg1 (BASE_TABLE).
+            ip rule del iif awg0 lookup "$RF_TABLE" priority "$RF_PREF" 2>/dev/null || true
+            ensure_rule "$BASE_TABLE" "$RF_PREF" || {
+                hc_log fail warp detail="switch_routing fallback: ip rule add failed"
+                return 1
+            }
+            # Самовосстановление базового правила awg1 (RT-03).
+            ensure_rule "$BASE_TABLE" "$BASE_PREF" || {
+                hc_log fail warp detail="switch_routing fallback: base rule add failed"
+                return 1
+            }
             write_state fallback
             ;;
         warp)
-            # РФ-трафик → таблица BGP-фида (routing_rf_table = 200)
-            ip rule del iif awg0 lookup 100 2>/dev/null || true
-            ip rule add iif awg0 lookup 200 priority 50
+            # HC-W4/RT-01: РФ-трафик → таблица BGP-фида (WARP).
+            ip rule del iif awg0 lookup "$BASE_TABLE" priority "$RF_PREF" 2>/dev/null || true
+            ensure_rule "$RF_TABLE" "$RF_PREF" || {
+                hc_log fail warp detail="switch_routing warp: ip rule add failed"
+                return 1
+            }
+            # RT-03: базовое правило awg1 (НЕ-РФ трафик) восстанавливаем
+            # идемпотентно — watchdog его не удаляет.
+            ensure_rule "$BASE_TABLE" "$BASE_PREF" || {
+                hc_log fail warp detail="switch_routing warp: base rule add failed"
+                return 1
+            }
             write_state warp
             ;;
         *)

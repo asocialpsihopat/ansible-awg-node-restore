@@ -125,3 +125,22 @@
               esac ;;
             *) exit 0 ;;
           esac
+
+    - name: Путь к реальному бинарю ip (для shim'а инъекции сбоя)
+      ansible.builtin.command:
+        cmd: which ip
+      register: healthcheck_ip_bin
+      changed_when: false
+
+    - name: Развернуть shim ip (сбой `rule add` по маркеру /tmp/fake-ip-fail-rule-add)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/ip
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Тестовый shim: по маркеру имитирует сбой `ip rule add`,
+          # остальные вызовы делегирует реальному ip.
+          if [ -f /tmp/fake-ip-fail-rule-add ] && [ "$1" = "rule" ] && [ "$2" = "add" ]; then
+            exit 1
+          fi
+          exec {{ healthcheck_ip_bin.stdout }} "$@"

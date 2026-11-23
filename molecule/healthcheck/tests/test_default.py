@@ -36,14 +36,37 @@ def _restore_bgp_routes(host):
     _sh(host, "ip route replace 77.88.8.8/32 dev warp table 200")
 
 
+# Регулярки правил каскада (см. group_vars/all: base_table/pref=100, rf=50/200).
+BASE_RULE_RE = r"^\s*100:\s+from all iif awg0 lookup 100"
+RF_WARP_RULE_RE = r"^\s*50:\s+from all iif awg0 lookup 200"
+RF_FALLBACK_RULE_RE = r"^\s*50:\s+from all iif awg0 lookup 100"
+
+
+def _rules(host):
+    return _sh(host, "ip rule show").stdout
+
+
+def _ensure_base_rule(host):
+    """Базовое правило awg1 (RT-03) — как его ставит PostUp в awg1.conf."""
+    _sh(host, "ip rule del iif awg0 lookup 100 priority 100 2>/dev/null || true")
+    _sh(host, "ip rule add iif awg0 lookup 100 priority 100")
+
+
 def _set_warp_mode(host, mode):
-    """Set warp routing mode directly via ip rule and state file."""
+    """Задать режим РФ-маршрутизации.
+
+    Базовое правило awg1 (iif awg0 lookup 100 priority 100) НЕ удаляется:
+    оно ставится awg1.conf и его потеря ломает RT-03 (НЕ-РФ трафик клиентов).
+    """
+    _ensure_base_rule(host)
     if mode == "warp":
-        _sh(host, "ip rule del iif awg0 lookup 100 2>/dev/null || true")
+        _sh(host, "ip rule del iif awg0 lookup 100 priority 50 2>/dev/null || true")
+        _sh(host, "ip rule del iif awg0 lookup 200 priority 50 2>/dev/null || true")
         _sh(host, "ip rule add iif awg0 lookup 200 priority 50")
         _sh(host, "echo 'mode warp' > /run/awg-routing.state")
     elif mode == "fallback":
-        _sh(host, "ip rule del iif awg0 lookup 200 2>/dev/null || true")
+        _sh(host, "ip rule del iif awg0 lookup 200 priority 50 2>/dev/null || true")
+        _sh(host, "ip rule del iif awg0 lookup 100 priority 50 2>/dev/null || true")
         _sh(host, "ip rule add iif awg0 lookup 100 priority 50")
         _sh(host, "echo 'mode fallback' > /run/awg-routing.state")
 
@@ -60,10 +83,8 @@ def clean_state(host):
     _sh(host, "echo fresh > /tmp/fake-wg-mode")
     _sh(host, "echo established > /tmp/fake-bgp-mode")
     _restore_bgp_routes(host)
-    # Инициализировать режим warp через ip rule и state file.
-    _sh(host, "ip rule del iif awg0 lookup 100 2>/dev/null || true")
-    _sh(host, "ip rule add iif awg0 lookup 200 priority 50")
-    _sh(host, "echo 'mode warp' > /run/awg-routing.state")
+    # Инициализировать режим warp (базовое правило awg1 сохраняется).
+    _set_warp_mode(host, "warp")
     return None
 
 
@@ -107,6 +128,49 @@ def test_warp_healthy_returns_zero_and_keeps_warp(host, clean_state):
     # HC-W4: живой WARP — режим маршрутизации warp.
     state = host.file("/run/awg-routing.state")
     assert "mode warp" in state.content_string
+
+
+def test_warp_healthy_preserves_base_awg1_rule(host, clean_state):
+    """Регрессия RT-03: успешные проверки WARP не удаляют базовое правило awg1.
+
+    Ранее `switch_routing warp` выполнял `ip rule del iif awg0 lookup 100`
+    без priority — за несколько прогонов снимал базовое правило (pref 100),
+    и НЕ-РФ трафик клиентов уходил мимо awg1 (в main/аплинк сервера).
+    """
+    for _ in range(3):
+        result = _sh(host, "/usr/local/bin/check-warp.sh")
+        assert result.rc == 0, result.stderr
+        assert "File exists" not in result.stdout + result.stderr
+        assert re.search(BASE_RULE_RE, _rules(host), re.M), _rules(host)
+    rules = _rules(host)
+    # Ровно одно базовое и одно РФ-правило: нет дубликатов (RT-05).
+    assert len(re.findall(BASE_RULE_RE, rules, re.M)) == 1, rules
+    assert len(re.findall(RF_WARP_RULE_RE, rules, re.M)) == 1, rules
+    assert not re.search(RF_FALLBACK_RULE_RE, rules, re.M), rules
+
+
+def test_warp_fallback_preserves_base_rule_and_no_duplicates(host, clean_state):
+    """HC-W3/RT-02: fallback РФ-трафика не трогает базовое правило awg1."""
+    _set_ping_mode(host, "fail")
+    for _ in range(2):
+        _sh(host, "/usr/local/bin/check-warp.sh")
+    rules = _rules(host)
+    assert re.search(BASE_RULE_RE, rules, re.M), rules
+    assert len(re.findall(RF_FALLBACK_RULE_RE, rules, re.M)) == 1, rules
+    assert not re.search(RF_WARP_RULE_RE, rules, re.M), rules
+
+
+def test_warp_recovery_restores_rf_rule_and_keeps_base(host, clean_state):
+    """HC-W4: возврат РФ-трафика на WARP сохраняет базовое правило awg1."""
+    _set_ping_mode(host, "fail")
+    _sh(host, "/usr/local/bin/check-warp.sh")
+    _set_ping_mode(host, "ok")
+    result = _sh(host, "/usr/local/bin/check-warp.sh")
+    assert result.rc == 0, result.stderr
+    rules = _rules(host)
+    assert re.search(BASE_RULE_RE, rules, re.M), rules
+    assert re.search(RF_WARP_RULE_RE, rules, re.M), rules
+    assert not re.search(RF_FALLBACK_RULE_RE, rules, re.M), rules
 
 
 def test_warp_failure_falls_back_immediately_and_down_up(host, clean_state):
@@ -194,16 +258,25 @@ def test_prometheus_merge_keeps_all_components(host, clean_state):
 
 
 def test_routing_failure_on_fallback_is_reported(host, clean_state):
-    """Ошибка switch_routing не глушится: отдельный STATUS=fail (регрессия)."""
-    # Используем несуществующий бинарь для switch_routing через подмену переменных.
-    # В текущей реализации switch_routing — внутренняя функция, нельзя подменить.
-    # Проверяем, что неправильный mode даёт ошибку.
-    _set_ping_mode(host, "fail")
-    # Модифицируем env, чтобы switch_routing fallback падало (нельзя прямо,
-    # поэтому проверяем, что при ошибке ip rule логируется).
-    # Для данного теста достаточно убедиться, что fallback работает.
-    # TODO: если понадобится детальная проверка — добавить шим для ip rule.
-    pass
+    """Ошибка switch_routing не глушится: exit 1 + STATUS=fail (регрессия).
+
+    Ранее сбой `ip rule add` маскировался следующей командой `write_state`
+    и в лог уходило STATUS=ok. Инъекция: shim `ip` (/usr/local/testbin/ip)
+    падает на `rule add` по маркеру /tmp/fake-ip-fail-rule-add.
+    """
+    # РФ-правила нет → ensure_rule дойдёт до `ip rule add` (который упадёт).
+    _sh(host, "ip rule del iif awg0 lookup 200 priority 50 2>/dev/null || true")
+    _sh(host, "touch /tmp/fake-ip-fail-rule-add")
+    try:
+        result = _sh(
+            host,
+            "PATH=/usr/local/testbin:$PATH /usr/local/bin/check-warp.sh",
+        )
+        assert result.rc == 1, result.stdout
+        assert "STATUS=fail component=warp" in result.stdout, result.stdout
+        assert "routing-restore-failed" in result.stdout, result.stdout
+    finally:
+        _sh(host, "rm -f /tmp/fake-ip-fail-rule-add")
 
 
 def test_awg1_healthy_returns_zero(host, clean_state):
