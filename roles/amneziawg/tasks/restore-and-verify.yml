@@ -60,6 +60,62 @@
 - name: Проверить, что развёрнутый конфиг совпадает с серверным из архива
   ansible.builtin.include_tasks: verify-restore.yml
 
+# --- UFW fixup: правила должны соответствовать порту в восстановленном конфиге ---
+# manage_amneziawg.sh restore перезаписывает awg0.conf (включая ListenPort),
+# но не трогает ufw. Исправляем: удаляем правила AmneziaWG для других портов
+# и добавляем правило для актуального ListenPort. Идемпотентно.
+
+- name: Прочитать ListenPort из восстановленного awg0.conf
+  ansible.builtin.shell: |
+    set -o pipefail
+    awk '/^[[:space:]]*ListenPort[[:space:]]*=/ {
+      gsub(/[[:space:]]/, "", $0)
+      split($0, a, "=")
+      port=a[2]
+      gsub(/#.*/, "", port)
+      print port
+    }' "{{ amneziawg_conf_path }}" | tail -1
+  register: amneziawg_restored_port
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Assert — ListenPort найден и корректен
+  ansible.builtin.assert:
+    that:
+      - amneziawg_restored_port.rc == 0
+      - amneziawg_restored_port.stdout | length > 0
+      - amneziawg_restored_port.stdout | regex_search('^[0-9]+$')
+      - amneziawg_restored_port.stdout | int >= 1
+      - amneziawg_restored_port.stdout | int <= 65535
+    fail_msg: >-
+      Не удалось определить ListenPort из {{ amneziawg_conf_path }}:
+      stdout='{{ amneziawg_restored_port.stdout }}', rc={{ amneziawg_restored_port.rc }}
+
+- name: Удалить старые ufw-правила AmneziaWG VPN для других портов
+  ansible.builtin.shell: |
+    set -o pipefail
+    ufw status numbered 2>/dev/null |
+    awk '/AmneziaWG VPN/ {gsub(/[\[\]]/, "", $1); print $1}' |
+    sort -rn |
+    while read num; do
+      rule_port=$(ufw show "$num" 2>/dev/null | grep -oP '^\s*ufw allow \K[0-9]+(?=/udp)')
+      if [[ -n "$rule_port" && "$rule_port" != "{{ amneziawg_restored_port.stdout }}" ]]; then
+        ufw --force delete "$num" >/dev/null 2>&1
+        echo "Удалено правило #$num для порта $rule_port/udp"
+      fi
+    done
+  changed_when: false
+  failed_when: false
+
+- name: Добавить ufw-правило для актуального ListenPort (если отсутствует)
+  community.general.ufw:
+    rule: allow
+    port: "{{ amneziawg_restored_port.stdout }}"
+    proto: udp
+    comment: "AmneziaWG VPN"
+  when: amneziawg_restored_port.stdout | int > 0
+
 # --- Маркер успешной проверки (идемпотентность AWG-06) ---
 
 - name: Создать каталог маркера восстановления
