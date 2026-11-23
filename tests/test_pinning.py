@@ -35,6 +35,11 @@ def test_amneziawg_installer_pinned() -> None:
     assert MINISIGN_PUBKEY.match(d["amneziawg_minisign_pubkey"]), "minisign-ключ"
     assert d["amneziawg_installer_asset"].endswith(".sh")
     assert "bivlked" in d["amneziawg_installer_repo"]
+    # AWG-02: установщик должен стартовать с --mobile (порт 443/udp, preset
+    # mobile) — иначе он открывает в ufw случайный свободный порт, который после
+    # restore станет «висящим» правилом (см. ТЗ AWG-02).
+    assert "--yes" in d["amneziawg_install_flags"].split()
+    assert "--mobile" in d["amneziawg_install_flags"].split()
 
 
 def test_amneziawg_installer_url_not_latest() -> None:

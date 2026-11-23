@@ -95,18 +95,18 @@
 - name: Удалить старые ufw-правила AmneziaWG VPN для других портов
   ansible.builtin.shell: |
     set -o pipefail
-    ufw status numbered 2>/dev/null |
-    awk '/AmneziaWG VPN/ {gsub(/[\[\]]/, "", $1); print $1}' |
-    sort -rn |
-    while read num; do
-      rule_port=$(ufw show "$num" 2>/dev/null | grep -oP '^\s*ufw allow \K[0-9]+(?=/udp)')
-      if [[ -n "$rule_port" && "$rule_port" != "{{ amneziawg_restored_port.stdout }}" ]]; then
-        ufw --force delete "$num" >/dev/null 2>&1
-        echo "Удалено правило #$num для порта $rule_port/udp"
-      fi
-    done
+    ufw show added 2>/dev/null \
+      | awk '/AmneziaWG VPN/ && $3 ~ /^[0-9]+\/udp$/ { sub(/\/udp$/, "", $3); print $3 }' \
+      | while read -r stale; do
+          [ "$stale" = "{{ amneziawg_restored_port.stdout }}" ] && continue
+          ufw --force delete allow "$stale/udp"
+          echo "Удалено правило allow $stale/udp"
+        done
   changed_when: false
   failed_when: false
+  # Парсинг из `ufw show added` (строка вида `ufw allow <порт>/udp comment
+  # 'AmneziaWG VPN'`), а не `ufw show <номер>` — последняя команда невалидна.
+  # Удаление по спецификации правила `allow <порт>/udp` снимает и v4, и v6.
 
 - name: Добавить ufw-правило для актуального ListenPort (если отсутствует)
   community.general.ufw:

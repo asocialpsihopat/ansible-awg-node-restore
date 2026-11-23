@@ -53,7 +53,11 @@ amneziawg_provision_script: "{{ amneziawg_provision_dir }}/awg-provision.sh"
 amneziawg_provision_env: /etc/default/awg-provision
 amneziawg_reboot_shim_dir: "{{ amneziawg_provision_dir }}/no-reboot"
 amneziawg_provision_log: /var/log/awg-provision.log
-amneziawg_install_flags: "--yes"
+# --mobile: preset=mobile + порт 443/udp. Без флага установщик сам выбирает
+# свободный нестандартный порт и открывает его в ufw; после restore (который
+# копирует ListenPort бэкапа verbatim, AWG-04) он стал бы «висящим» правилом.
+# С --mobile установщик сразу открывает 443/udp, совпадая с бэкапом mobile-сетапа.
+amneziawg_install_flags: "--yes --mobile"
 
 # AWG-03: не более двух перезагрузок установщика (состояния 2 и 3).
 amneziawg_max_reboots: 2
