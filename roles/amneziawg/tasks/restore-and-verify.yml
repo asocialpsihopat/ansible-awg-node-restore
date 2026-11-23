@@ -85,7 +85,7 @@
     that:
       - amneziawg_restored_port.rc == 0
       - amneziawg_restored_port.stdout | length > 0
-      - amneziawg_restored_port.stdout | regex_search('^[0-9]+$')
+      - amneziawg_restored_port.stdout is match('^[0-9]+$')
       - amneziawg_restored_port.stdout | int >= 1
       - amneziawg_restored_port.stdout | int <= 65535
     fail_msg: >-
