@@ -71,10 +71,14 @@
 ### 3.2. Роль `awg_client` (awg1)
 
 - **CL-01**: Развернуть `awg1.conf` из защищённого источника вне репозитория (`files/awg1.conf` → симлинк на `~/secrets/ansible-vpn/awg1.conf`) в `/etc/amnezia/amneziawg/awg1.conf` (права `600`, владелец `root`). `ansible-vault` — допустимая альтернатива, но не требование.
-- **CL-02**: В конфиге `awg1` должно быть `Table = off` (изоляция от policy-routing).
+  - **Трансформация при деплое**: исходный конфиг (сырой, из секретов) содержит DNS, НЕ содержит `Table = off`, НЕ содержит PostUp/PreDown. Роль рендерит шаблон `awg1.conf.j2`:
+    - Удаляет все строки `DNS = ...`
+    - Добавляет `Table = off` (CL-02)
+    - Сохраняет **ВСЕ** параметры обфускации verbatim (Jc, Jmin, Jmax, S1–S4, H1–H4, I1–I5, HeaderProtectionKey, ContentPaddingAddition, RandomTrailers и любые будущие)
+    - Добавляет PostUp/PreDown для base cascade (table 100, pref 100) + MASQUERADE + FORWARD для подсети клиентов (`10.13.1.0/24`)
 - **CL-03**: `systemctl enable --now awg-quick@awg1`.
 - **CL-04**: Drop-in для `awg-quick@awg0`: `After=awg-quick@awg1.service`, `Wants=awg-quick@awg1.service` (не `Requires=`).
-- **CL-05**: Исключить endpoint AWG1 из туннеля `awg1` (маршрут через основного провайдера).
+- **CL-05**: Исключить endpoint AWG1 из туннеля `awg1` (маршрут через основного провайдера); endpoint IP извлекается из конфига для защиты от петли (RT-06).
 
 ### 3.3. Роль `warp`
 
@@ -83,7 +87,7 @@
   (`2.2.32`, sha256 в `roles/warp/defaults`), профиль рендерится в
   `/etc/wireguard/warp.conf`: только IPv4-адрес, MTU 1280, без `DNS`,
   `Table = off` (маршрутизацией владеет роль `routing`).
-- **WR-02**: Настроить BGP-фид antifilter.network для получения списка российских префиксов (bird2; `kernel table 10003`, `onlink = false`; AS 64999 → neighbor 45.148.244.55 AS 65444, community `65445:643`, import limit 50000).
+- **WR-02**: Настроить BGP-фид antifilter.network для получения списка российских префиксов (bird2; `kernel table 200`, `onlink = false`; AS 64999 → neighbor 45.148.244.55 AS 65444, community `65445:643`, import limit 50000).
 - **WR-03**: Обеспечить идемпотентность и корректный порядок запуска.
 - **WR-04**: Не перезапускать BIRD автоматически при потере BGP-сессии
   (сессия нестабильна в штатной эксплуатации, BIRD переподключается сам).
@@ -91,18 +95,32 @@
   component=bgp state=... routes=N`, exit 1 при проблеме. Плейбук при
   неустановленной сессии не падает.
 
-### 3.4. Роль `routing`
+### 3.4. Базовый каскад маршрутизации (в `awg1.conf` и `warp.conf`)
 
-Каскад применяется **только к входящему трафику клиентов** (`iif awg0`):
-маршрутизация хоста (обновления, DNS, BGP-сессии, SSH) остаётся в `main`.
-Единственное исключение — Telegram (RT-TG-01): правило `from all`, т.к. оно
-нужно и серверным процессам.
+Базовый каскад реализован через `PostUp`/`PreDown` в конфигах AmneziaWG
+(не в отдельном скрипте). Каскад применяется **только к входящему трафику
+клиентов** (`iif awg0`): маршрутизация хоста (обновления, DNS, BGP-сессии,
+SSH) остаётся в `main`. Единственное исключение — Telegram (RT-TG-01):
+правило `from all`, т.к. оно нужно и серверным процессам.
+
+- `awg1.conf` (base cascade, table 100, pref 100):
+  - `ip rule add iif awg0 lookup 100 priority 100`
+  - `ip route replace default dev awg1 table 100`
+  - MASQUERADE + FORWARD для подсети клиентов (`10.13.1.0/24`)
+- `warp.conf` (RF rule, table 200, pref 50):
+  - `ip rule add iif awg0 lookup 200 priority 50`
+  - MASQUERADE + FORWARD для подсети клиентов
+
+### 3.5. Роль `telegram` (RT-TG-01..RT-TG-04)
+
+Вариант C: up/down подкоманды, drop-in ExecStartPost для awg-quick@awg1,
+timer 4h.
 
 - **RT-01**: РФ-трафик клиентов (`iif awg0`) → таблица WARP, если WARP «жив».
 - **RT-02**: РФ-трафик клиентов → таблица `awg1`, если WARP «мёртв» (немедленный fallback).
 - **RT-03**: НЕ-РФ трафик клиентов (`iif awg0`) → таблица `awg1` всегда.
 - **RT-04**: При восстановлении WARP РФ-трафик немедленно возвращается на WARP.
-- **RT-05**: Скрипт `awg-routing.sh` идемпотентен: без дубликатов `ip rule` и `iptables`.
+- **RT-05**: Базовый каскад (PostUp/PreDown в `awg1.conf` и `warp.conf`) идемпотентен: без дубликатов `ip rule` и `iptables` (используются `-C` перед `-A`/`-I`).
 - **RT-06**: Endpoint AWG1 исключён из таблицы `awg1`.
 - **RT-TG-01**: Опциональная маршрутизация трафика Telegram через `awg1`.
   Сервер может быть частично изолирован от интернета: прямые обращения к
@@ -177,7 +195,7 @@ add-subnet=46.8.100.195/24         # dnsmasq_add_subnet, обязательна�
 
 - **HC-W1**: Запуск каждые 2–5 минут с `RandomizedDelaySec`.
 - **HC-W2**: Критерий «жив»: `ping -c 1 -W 3 -I warp 1.1.1.1`. Пинга достаточно.
-- **HC-W3**: При сбое: `systemctl restart wg-quick@warp` и немедленно переключить РФ-трафик на `awg1` через вызов routing-скрипта.
+- **HC-W3**: При сбое: немедленный fallback РФ-трафика на `awg1` (прямое управление `ip rule`), затем `down/up` сервиса `awg-quick@warp` (не `restart` — избегаем blackhole между stop и start).
 - **HC-W4**: При восстановлении: немедленно вернуть РФ-трафик на WARP.
 - **HC-W5**: Защита от циклов: вести счётчик неудачных рестартов. После 3 подряд — прекратить рестарты на 30 минут, но продолжать держать РФ-трафик на `awg1` и периодически проверять WARP.
 - **HC-W6**: Логирование: journald + `/var/log/awg-watchdog-warp.log`.
@@ -319,9 +337,10 @@ deploy-vpn/
     └── awgram/
 ```
 
-Порядок ролей в `site.yml`: `amneziawg` → `awg_client` → `warp` → `routing` →
+Порядок ролей в `site.yml`: `amneziawg` → `telegram` → `awg_client` → `warp` →
 `dnsmasq` → `healthcheck` → `awgram` (dnsmasq зависит от адреса `awg0`, но
-`bind-dynamic` позволяет стартовать раньше интерфейса).
+`bind-dynamic` позволяет стартовать раньше интерфейса; `telegram` перед `awg_client` —
+drop-in для `awg-quick@awg1` должен быть создан до первого старта `awg1`).
 
 ## 10. Утверждённые ответы на вопросы (использовать как значения по умолчанию)
 
@@ -363,25 +382,26 @@ deploy-vpn/
 
 ## A.3. Роль `warp`
 
-- Интерфейс `warp` существует и активен. BGP-фид antifilter.network настроен и наполняет таблицу российских префиксов (`kernel table 10003`).
+- Интерфейс `warp` существует и активен. BGP-фид antifilter.network настроен и наполняет таблицу российских префиксов (`kernel table 200`).
 - Повторный запуск не пересоздаёт интерфейс и не дублирует правила.
 - Molecule/Testinfra: `wg-quick@warp` активен, `warp.conf` не содержит `DNS` и `Table` не равен `auto`, `bird -p` принимает конфиг.
 - Acceptance-тест (ручной): запрос к российскому ресурсу уходит через `warp`.
 
-## A.4. Роль `routing`
+## A.4. Роль `telegram`
 
-- РФ-трафик → таблица `warp`, НЕ-РФ трафик → таблица `awg1`. Endpoint AWG1 исключён из `awg1`.
-- При остановке `wg-quick@warp` РФ-трафик сразу переключается на `awg1` через вызов `awg-routing.sh`. При восстановлении WARP — сразу возвращается обратно.
-- `awg-routing.sh` идемпотентен: повторный запуск не создаёт дубликатов.
-- При `awg_telegram_route_enabled: true`: скрипт `awg-telegram-route.sh` и юниты `awg-telegram-route.service/.timer` установлены, маршруты Telegram идут через `awg1` (`ip route replace`, без дубликатов), таймер включён, `OnBootSec`/`OnUnitActiveSec` соответствуют defaults; после рестарта `awg-quick@awg1` маршруты на месте. При `false`: юнит, drop-in и маршруты отсутствуют (очищены).
+- РФ-трафик → таблица `warp`, НЕ-РФ трафик → таблица `awg1`. Endpoint AWG1 исключён из `awg1` (RT-06).
+- Базовый каскад (RT-01..RT-06) реализован через PostUp/PreDown в `awg1.conf` и `warp.conf`: идемпотентно, без дубликатов `ip rule` и `iptables` (используются `-C` перед `-A`/`-I`).
+- При остановке `wg-quick@warp` РФ-трафик сразу переключается на `awg1` через прямое управление `ip rule` в `check-warp.sh` (без внешнего скрипта). При восстановлении WARP — сразу возвращается обратно.
+- При `awg_telegram_route_enabled: true`: скрипт `awg-telegram-route.sh` и юниты `awg-telegram-route.service/.timer` установлены, маршруты Telegram идут через `awg1` (`ip route replace`, без дубликатов), таймер включён, `OnBootSec`/`OnUnitActiveSec` соответствуют defaults; после рестарта `awg-quick@awg1` маршруты на месте (ExecStartPost). При `false`: юнит, drop-in и маршруты отсутствуют (очищены).
 - Molecule/Testinfra: после симуляции падения WARP таблица маршрутизации РФ-трафика указывает на `awg1`.
 
 ## A.5. Роль `healthcheck`
 
 - `awg-watchdog-warp.timer` и `awg-watchdog-awg1.timer` включены и активны.
 - `check-warp.sh` и `check-awg1.sh` возвращают предсказуемый exit code (`0` — здоров, `1` — проблема) и пишут машиночитаемую строку (`STATUS=ok component=warp ...`).
-- При симуляции падения сервиса скрипт выполняет рестарт и немедленно вызывает `awg-routing.sh`.
-- После 3 неудачных рестартов WARP подряд — прекращение рестартов на 30 минут, но продолжение проверок и удержание fallback.
+- `check-warp.sh`: при сбое WARP — немедленный fallback РФ-трафика на `awg1` (прямой `ip rule`), затем `down/up` сервиса `awg-quick@warp` (не `restart`). При восстановлении — немедленный возврат на WARP.
+- `check-awg1.sh`: при сбое — `systemctl restart awg-quick@awg1` с экспоненциальной задержкой (HC-A4).
+- После 3 неудачных down/up WARP подряд — прекращение рестартов на 30 минут, но продолжение проверок и удержание fallback на `awg1`.
 - Опциональная запись статуса в `/var/lib/awg-health/status.prom` (для будущего мониторинга).
 - Molecule/Testinfra: таймеры enabled, скрипты исполняемы, exit code корректен при симуляции (подмена `ping` в тестовом окружении).
 

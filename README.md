@@ -30,13 +30,14 @@
 | `amneziawg` | AWG-01..06 | Установка bivlked, восстановление `awg0` из бэкапа, проверка применённого бэкапа (sha256) |
 | `awg_client` | CL-01..05 | Туннель `awg1` из входного конфига, порядок запуска после `awg1` |
 | `warp` | WR-01..04 | Cloudflare WARP (нативный WG, wgcf 2.2.32), BGP-фид antifilter в отдельной таблице |
-| `routing` | RT-01..06, RT-TG-01..04 | Каскад `awg-routing.sh` (селекторы `iif awg0`) + Telegram-маршруты `awg-telegram-route.sh` |
+| `telegram` | RT-TG-01..04 | Маршрутизация трафика Telegram через `awg1` (up/down подкоманды, drop-in ExecStartPost, timer 4h) |
 | `dnsmasq` | DNS-01..05 | Локальный резолвер на адресе `awg0` (drop-in `/etc/dnsmasq.d/awg-dns.conf`), воспроизведение существующего конфига |
 | `healthcheck` | HC-*, NF-03/07 | Watchdog'и WARP/`awg1` + наблюдаемость BGP с машиночитаемым статусом (`STATUS=...` в journald) |
 | `awgram` | BOT-01..05 | Telegram-бот: upstream `install.sh` v0.13.4 (hardened), восстановление базы |
 
-Порядок ролей в `site.yml` не менять: `amneziawg → awg_client → warp →
-routing → dnsmasq → healthcheck → awgram`.
+Порядок ролей в `site.yml` не менять: `amneziawg → telegram → awg_client → warp →
+dnsmasq → healthcheck → awgram`.
+(`telegram` перед `awg_client` — drop-in для `awg-quick@awg1` должен быть создан до первого старта `awg1`).
 
 ## Как развернуть
 
@@ -62,6 +63,15 @@ ln -s ~/secrets/ansible-vpn/awgram.db        files/awgram.db   # опциона�
 они хранятся вне репозитория и подключаются симлинками (см. выше и
 [`files/README.md`](files/README.md)).
 
+**Создайте файл пароля vault (один раз, до создания `vault.yml`):**
+
+```bash
+echo 'your-vault-password' > ~/secrets/ansible-vpn/vault-pass
+chmod 600 ~/secrets/ansible-vpn/vault-pass
+```
+
+Затем создайте зашифрованный `vault.yml`:
+
 ```bash
 ansible-vault create --vault-password-file ~/secrets/ansible-vpn/vault-pass \
   group_vars/all/vault.yml
@@ -70,7 +80,22 @@ ansible-vault create --vault-password-file ~/secrets/ansible-vpn/vault-pass \
 Восстановление `awg0` не требует эталона обфускации в vault: роль проверяет,
 что `restore` применил `server/awg0.conf` из бэкапа без изменений (sha256).
 
-### 3. Инвентарь
+### 3. Регистрация на antifilter.network (для BGP-фида WARP)
+
+**Важно:** По умолчанию `warp_bird_feed_enabled=true`. Для работы BGP-фида
+необходимо **вручную** зарегистрировать публичный IP сервера на
+[https://antifilter.network/bgp](https://antifilter.network/bgp) (страница
+защищена капчей, автоматизировать нельзя).
+
+В кабинете antifilter.network после добавления сервера появятся параметры,
+которые нужно прописать в `group_vars/all/vault.yml`:
+- `warp_bird_router_id` — **внешний (публичный) IP вашего сервера** (не `ansible_default_ipv4.address`)
+- `warp_bird_neighbor_ip` — IP соседа BGP (обычно `45.148.244.55`)
+- `warp_bird_password` — пароль BGP-сессии (если выдан, иначе пусто)
+
+Если BGP-фид не нужен, задайте в inventory: `warp_bird_feed_enabled: false`.
+
+### 4. Инвентарь
 
 Скопируйте [`inventory.ini.example`](inventory.ini.example) в
 `inventory.local.ini` (игнорируется git; именно этот путь указан в
@@ -83,8 +108,9 @@ ansible-vault create --vault-password-file ~/secrets/ansible-vpn/vault-pass \
 
 ```bash
 ansible-galaxy collection install -r requirements.yml   # зависимости
-ansible-playbook site.yml --ask-vault-pass              # первый прогон (создаёт артефакты)
-ansible-playbook site.yml --ask-vault-pass              # второй: changed=0 (кроме таймеров)
+
+ansible-playbook site.yml --vault-password-file ~/secrets/ansible-vpn/vault-pass  # первый прогон
+ansible-playbook site.yml --vault-password-file ~/secrets/ansible-vpn/vault-pass  # второй: changed=0 (кроме таймеров)
 ```
 
 Примечание: `changed=0` относится к **повторному** прогону на уже
@@ -119,11 +145,11 @@ wgcf 2.2.32, awgram v0.13.4) и проверяются `tests/test_pinning.py`;
 ```bash
 molecule test -s awg_client
 molecule test -s warp
-molecule test -s routing            # каскад + Telegram-маршруты
-molecule test -s routing-telegram-off  # гарантированная очистка при отключении
+molecule test -s telegram           # Telegram-маршрутизация (up/down, timer 4h)
 molecule test -s dnsmasq
 molecule test -s healthcheck        # WARP/awg1/BGP-наблюдаемость (20 проверок)
 molecule test -s awgram
+```
 
 pytest tests/                       # юнит-тесты (пиннинг, проверка restore, секреты, провижининг)
 ansible-lint site.yml roles/        # профиль production
@@ -159,7 +185,7 @@ pre-commit run --all-files          # все ворота разом
 | 5 | Сбой AWG1 → watchdog с экспоненциальной задержкой, автоподъём | molecule `healthcheck` + вручную |
 | 6 | Перезагрузка entry-сервера: всё восстанавливается без ручного вмешательства | вручную (reboot) |
 | 7 | Идемпотентность: второй прогон → `changed=0` (кроме таймеров) | molecule (шаг idempotence) + вручную на VPS |
-| 8 | Telegram-маршруты через `awg1`, восстановление после рестарта туннеля, полная очистка при отключении | molecule `routing` + `routing-telegram-off` + вручную |
+| 8 | Telegram-маршруты через `awg1`, восстановление после рестарта туннеля, полная очистка при отключении | molecule `telegram` + `routing-telegram-off` + вручную |
 | 9 | dnsmasq: `dig @<awg0 IP>` отвечает, порт 53 только на `awg0`, запросы уходят через `awg1` | molecule `dnsmasq` (конфиг/сервис/сокет) + вручную (`dig`, `tcpdump -ni awg1 port 53`, `ss -lunp`) |
 | 10 | BGP: сессия `Established`, потеря сессии не роняет плейбук, `STATUS=degraded` | molecule `healthcheck` (шимы `birdc`) + вручную (`birdc show protocols`) |
 
