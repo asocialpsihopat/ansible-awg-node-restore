@@ -31,57 +31,18 @@
     awg_client_conf_content: "{{ awg_client_conf_src_slurp.content | b64decode }}"
   no_log: true
 
-- name: Assert — в конфиге awg1 присутствует Table = off (CL-02)
+- name: Assert — в конфиге awg1 есть Endpoint (RT-06 защита от петли)
   ansible.builtin.assert:
     that: >-
-      awg_client_conf_content is search('^Table\s*=\s*off', multiline=True)
-    fail_msg: >-
-      В {{ awg_client_conf_src }} нет Table = off: без изоляции от policy-routing
-      маршруты туннеля перезапишут правила роли routing (ТЗ CL-02). Добавьте
-      Table = off в [Interface] и повторите.
+      awg_client_conf_content is search('^Endpoint\s*=', multiline=True)
+    fail_msg: "В {{ awg_client_conf_src }} нет строки Endpoint = host:port."
 
-- name: Извлечь endpoint из конфига awg1
+- name: Извлечь endpoint IP из конфига awg1 (для защиты от петли RT-06)
   ansible.builtin.set_fact:
-    awg_client_endpoint_host: >-
+    awg1_endpoint_ip: >-
       {{ awg_client_conf_content | regex_findall('^Endpoint\s*=\s*(\S+):', multiline=True) | first | default('', true) }}
-    awg_client_endpoint_port: >-
-      {{ awg_client_conf_content | regex_findall('^Endpoint\s*=\s*\S+:(\d+)', multiline=True) | first | default('', true) }}
-
-- name: Assert — endpoint задан в конфиге awg1
-  ansible.builtin.assert:
-    that:
-      - awg_client_endpoint_host | length > 0
-      - awg_client_endpoint_port | length > 0
-    fail_msg: В {{ awg_client_conf_src }} нет строки Endpoint = host:port.
-
-- name: Фиксация — IP endpoint AWG1 (литерал без DNS-резолва)
-  ansible.builtin.set_fact:
-    awg1_endpoint_ip: "{{ awg_client_endpoint_host }}"
-  when: awg_client_endpoint_host is match('^\d+\.\d+\.\d+\.\d+$')
-
-- name: Разрешить endpoint-домен в IP (критично для защиты от петли CL-05/RT-06)
-  ansible.builtin.command:
-    cmd: getent hosts {{ awg_client_endpoint_host }}
-  register: awg_client_endpoint_resolve
-  # Обоснование: команда только читает DNS.
-  # check_mode: false — в --check значение нужно для защиты от петли (RT-06),
-  # иначе set_fact ниже прочитает пустой .stdout.
-  changed_when: false
-  failed_when: awg_client_endpoint_resolve.rc != 0
-  check_mode: false
-  when: awg1_endpoint_ip | default('') | length == 0
-
-- name: Фиксация — IP endpoint AWG1 (из DNS-резолва)
-  ansible.builtin.set_fact:
-    awg1_endpoint_ip: "{{ awg_client_endpoint_resolve.stdout.split()[0] }}"
-  when: awg1_endpoint_ip | default('') | length == 0
-
-- name: Assert — IP endpoint AWG1 определён
-  ansible.builtin.assert:
-    that: awg1_endpoint_ip | length > 0
-    fail_msg: >-
-      Endpoint {{ awg_client_endpoint_host }} не разрешён в IP — защита от
-      петли (RT-06) нереализуема. Проверьте DNS на сервере.
+  # Примечание: если endpoint — доменное имя, оно разрешено ролью routing
+  # при генерации awg-routing.env (scoping). Здесь оставляем как есть.
 
 - name: Создать каталог конфигов /etc/amnezia/amneziawg
   ansible.builtin.file:
@@ -91,9 +52,9 @@
     group: root
     mode: "0755"
 
-- name: "Развернуть конфиг awg1 (CL-01: из защищённого источника, права 600)"
-  ansible.builtin.copy:
-    src: "{{ awg_client_conf_src }}"
+- name: "Развернуть конфиг awg1 из шаблона (CL-01/CL-02: Table=off, PostUp/PreDown, MASQUERADE/FORWARD, обфускация verbatim)"
+  ansible.builtin.template:
+    src: awg1.conf.j2
     dest: "{{ awg_client_conf_dest }}"
     owner: root
     group: root
@@ -122,11 +83,27 @@
           - >-
             awg_client_conf_deployed.content | b64decode
             is search('^Table\s*=\s*off', multiline=True)
+          - >-
+            awg_client_conf_deployed.content | b64decode
+            is search('ip rule add iif awg0 lookup 100 priority 100', multiline=True)
+          - >-
+            awg_client_conf_deployed.content | b64decode
+            is search('ip route replace default dev %i table 100', multiline=True)
+          - >-
+            awg_client_conf_deployed.content | b64decode
+            is search('MASQUERADE', multiline=True)
+          - >-
+            awg_client_conf_deployed.content | b64decode
+            is search('FORWARD', multiline=True)
+          - >-
+            awg_client_conf_deployed.content | b64decode
+            is not search('^DNS\s*=', multiline=True)
           - awg_client_conf_deployed_stat.stat.mode == '0600'
           - awg_client_conf_deployed_stat.stat.pw_name == 'root'
         fail_msg: >-
           Развёрнутый {{ awg_client_conf_dest }} не соответствует требованиям:
-          нужен Table = off (CL-02), права 0600 и владелец root.
+          нужен Table = off, PostUp/PreDown с base cascade + MASQUERADE/FORWARD,
+          без DNS, права 0600 и владелец root.
 
 - name: Создать каталог drop-in для awg-quick@awg0
   ansible.builtin.file:

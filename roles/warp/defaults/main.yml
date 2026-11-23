@@ -47,8 +47,9 @@ warp_routetable: "{{ routing_rf_table | default(200) }}"
 
 # Клиентская сеть awg0 — для MASQUERADE и FORWARD (NAT в гайде без -s,
 # здесь ужесточено до подсети клиентов: серверный трафик не маскарадится).
+# Берётся из централизованной переменной group_vars/all/main.yml (awg0_network).
 warp_awg0_dev: awg0
-warp_awg0_network: 10.13.1.0/24
+warp_awg0_network: "{{ awg0_network | default('10.13.1.0/24') }}"
 
 # --- sysctl каскада (форвардинг + асимметричный rp_filter) ---
 warp_sysctl_path: /etc/sysctl.d/99-awg-cascade.conf
@@ -57,9 +58,19 @@ warp_sysctl_path: /etc/sysctl.d/99-awg-cascade.conf
 # Параметры подписки выдаёт antifilter.network; значения ниже — из гайда
 # WARP-RU.md и переопределяемы в inventory. Пароль сессии (если выдан) —
 # в vault: warp_bird_password.
+#
+# Получение параметров: зарегистрируйтесь НА САЙТЕ https://antifilter.network/bgp
+# (captcha, нельзя автоматизировать) → добавьте свой сервер (публичный IP) →
+# кабинет выдаст router_id (ваш внешний IP), neighbor_ip (обычно 45.148.244.55)
+# и при необходимости password. Запишите их в group_vars/all/vault.yml
+# (структура см. в group_vars/all/vault.yml.example).
 warp_bird_feed_enabled: true
 warp_bird_conf_path: /etc/bird/bird.conf
-warp_bird_router_id: "{{ ansible_default_ipv4.address | default('') }}"
+# router_id должен быть ВНЕШНИМ (публичным) IP сервера.
+# НЕ используйте ansible_default_ipv4.address (это внутренний IP).
+# Значение ОБЯЗАТЕЛЬНО задаётся в inventory/vault (host_vars или group_vars/all/vault.yml).
+# Используем omit, чтобы assert дал понятную ошибку, если переменная не задана.
+warp_bird_router_id: "{{ omit }}"
 warp_bird_local_as: 64999
 warp_bird_neighbor_ip: 45.148.244.55
 warp_bird_neighbor_as: 65444

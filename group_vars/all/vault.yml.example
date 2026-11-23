@@ -10,6 +10,24 @@
 # репозитория и подключаются симлинками — см. files/README.md и карту секретов
 # в CONTRIBUTING.md. Политика (почему так) описана там же.
 
+# --- VPN Network Topology (production значения) ---
+# Переопределяют EXAMPLE-значения из group_vars/all/main.yml
+# awg0_network: "10.13.1.0/24"
+# awg0_server_ip: "10.13.1.1"
+
 # --- awgram (BOT-02) ---
 awgram_telegram_bot_token: ""   # TELEGRAM_BOT_TOKEN
 awgram_admin_id: ""             # ADMIN_ID
+
+# --- Cloudflare WARP BGP-фид antifilter.network (WR-02) ---
+# ОБЯЗАТЕЛЬНЫ при warp_bird_feed_enabled=true (по умолчанию).
+# Получение: зарегистрируйтесь НА САЙТЕ https://antifilter.network/bgp
+# (captcha, нельзя автоматизировать) → добавьте свой сервер (публичный IP) →
+# кабинет выдаст:
+#   - warp_bird_router_id: ВНЕШНИЙ (публичный) IP вашего сервера
+#   - warp_bird_neighbor_ip: IP соседа BGP (по умолчанию 45.148.244.55)
+#   - warp_bird_password: пароль BGP-сессии (если выдан, иначе "")
+# НЕ используйте ansible_default_ipv4.address (это внутренний IP).
+warp_bird_router_id: ""   # Публичный IP сервера, из кабинета antifilter.network
+warp_bird_neighbor_ip: "" # IP соседа BGP, из кабинета antifilter.network
+# warp_bird_password: ""   # Пароль BGP-сессии (если выдан)

@@ -161,11 +161,25 @@
   # ExecStartPre юнита dnsmasq.service (dnsmasq --test -7 CONFIG_DIR ...).
   # Валидирует объединённый конфиг вместе с drop-in, а не пустой дефолт.
 
+# --- Проверить наличие awg0 ДО запуска dnsmasq (нужен для handler flush) ---
+
+- name: Проверить наличие интерфейса awg0
+  ansible.builtin.stat:
+    path: "/sys/class/net/{{ dnsmasq_awg0_dev }}"
+  register: dnsmasq_awg0_link
+  check_mode: false
+
 - name: Включить и запустить dnsmasq
   ansible.builtin.systemd:
     name: "{{ dnsmasq_service }}"
     enabled: true
     state: started
+  notify: Перезапустить dnsmasq
+  when: dnsmasq_awg0_link.stat.exists
+
+- name: Применить handlers (перезапуск dnsmasq) до проверки сокетов
+  ansible.builtin.meta: flush_handlers
+  when: dnsmasq_awg0_link.stat.exists
 
 # --- Firewall: 53 только на awg0 ---
 
@@ -184,12 +198,7 @@
   # поэтому предварительный `ufw status` больше не нужен.
 
 # --- Проверка фактического сокета (только при существующем awg0) ---
-
-- name: Проверить наличие интерфейса awg0
-  ansible.builtin.stat:
-    path: "/sys/class/net/{{ dnsmasq_awg0_dev }}"
-  register: dnsmasq_awg0_link
-  check_mode: false
+# dnsmasq_awg0_link уже зарегистрирован выше (перед запуском сервиса).
 
 - name: Прочитать слушающие UDP-сокеты
   ansible.builtin.command:

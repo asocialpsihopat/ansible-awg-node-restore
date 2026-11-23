@@ -25,9 +25,10 @@ dnsmasq_conflict_directives: >-
   listen-address|interface|except-interface|bind-dynamic|bind-interfaces|port|dhcp-range|server|resolv-file|no-resolv|add-subnet|conf-file|conf-dir
 
 # --- Сеть ---
-# Слушать только внутренний адрес awg0 (10.13.1.1 в текущем развёртывании).
+# Слушать только внутренний адрес awg0.
+# Значение берётся из централизованной переменной group_vars/all/main.yml (awg0_server_ip).
 # bind-dynamic: dnsmasq может стартовать раньше awg0 и обязан дождаться адреса.
-dnsmasq_listen_address: "10.13.1.1"
+dnsmasq_listen_address: "{{ awg0_server_ip | default('10.13.1.1') }}"
 # Апстримы опрашиваются через интерфейс awg1 (server=IP@iface), т.е. DNS
 # клиентов уходит в туннель, а не через WARP/напрямую.
 dnsmasq_upstream_servers:

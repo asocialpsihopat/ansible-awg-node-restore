@@ -1,5 +1,0 @@
-# RT-TG-04: немедленное применение маршрутов Telegram после каждого подъёма
-# awg1 (boot, рестарт watchdog'ом, ручной рестарт) — не дожидаясь таймера.
-# Скрипт идемпотентен (ip route replace), повторный вызов безопасен.
-[Service]
-ExecStartPost={{ routing_telegram_script_path }}

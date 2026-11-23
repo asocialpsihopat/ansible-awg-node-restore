@@ -17,6 +17,10 @@ awg_client_ordered_service: awg-quick@awg0
 awg_client_dropin_dir: /etc/systemd/system/awg-quick@awg0.service.d
 awg_client_dropin_file: awg-client-order.conf
 
+# Клиентская сеть awg0 — для MASQUERADE в PostUp awg1.
+# Используется централизованная переменная awg0_network из group_vars/all/main.yml.
+# В шаблоне awg1.conf.j2 обращаемся к ней напрямую.
+
 # NB: awg1_endpoint_ip (IP endpoint AWG1) — общая переменная для ролей
 # (routing использует её для защиты от петли RT-06); заполняется set_fact'ом
 # этой роли из конфига awg1. В defaults не объявляется (var-naming: prefix).

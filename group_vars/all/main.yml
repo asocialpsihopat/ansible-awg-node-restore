@@ -8,6 +8,16 @@
 awg_client_interface: awg1
 warp_interface: warp
 
+# --- VPN Network Topology (единый источник правды) ---
+# Значения ниже — ПРИМЕРЫ для документации/тестов (EXAMPLE).
+# Production значения задаются в group_vars/all/vault.yml (ansible-vault)
+# или host_vars/[host].yml (в .gitignore).
+# Подсеть VPN-клиентов (awg0). Серверный IP выводится как первый usable IP.
+awg0_network: "10.13.1.0/24"
+# IP-адрес сервера awg0 (listen-address для dnsmasq, NAT source для MASQUERADE).
+# Можно вычислять через ipaddr(1) из awg0_network, но явное задание безопаснее.
+awg0_server_ip: "10.13.1.1"
+
 # Пиннинг внешних установщиков/бинарников живёт в defaults соответствующих
 # ролей (amneziawg: установщик bivlked; warp: wgcf; awgram: install.sh),
 # а versions проверяются tests/test_pinning.py. Общей «ссылки на latest» нет:
@@ -47,12 +57,10 @@ routing_base_table: 100      # awg1 default (не-РФ трафик клиент
 routing_base_pref: 100
 routing_rf_table: 200        # BIRD РФ-префиксы dev warp (warp_routetable ссылается сюда)
 routing_rf_pref: 50
-routing_telegram_table: 102  # Telegram
-routing_telegram_pref: 25
 
 # --- Маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04) ---
 # Пользовательские (инвентарные) переменные ТЗ; внутренние значения роли —
-# routing_telegram_* в roles/telegram/defaults/main.yml.
+# telegram_* в roles/telegram/defaults/main.yml.
 # Сервер по умолчанию считается частично изолированным: прямого доступа к
 # серверам Telegram нет, весь трафик к ним идёт через awg1. На сервере без
 # ограничений опция отключается вручную (в inventory переопределить на false);
