@@ -68,6 +68,28 @@
         group: root
         mode: "0755"
 
+    - name: "Каталог /root/awg (фикстура: там живёт manage-скрипт)"
+      ansible.builtin.file:
+        path: /root/awg
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Фикстурный manage-скрипт (объект ACL awgram)
+      # Реальный /root/awg/manage_amneziawg.sh создаёт роль amneziawg; здесь —
+      # фикстура 0700 root, чтобы проверить, что роль выставила ACL и пользователь
+      # awgram может добраться до скрипта в /root (0700 root).
+      ansible.builtin.copy:
+        dest: /root/awg/manage_amneziawg.sh
+        owner: root
+        group: root
+        mode: "0700"
+        content: |
+          #!/bin/bash
+          # фикстура manage_amneziawg.sh (роль amneziawg в Molecule не работает)
+          exit 0
+
     - name: Создать маркер пропуска сервисных тестов awgram
       ansible.builtin.file:
         path: /tmp/awgram_skip_service

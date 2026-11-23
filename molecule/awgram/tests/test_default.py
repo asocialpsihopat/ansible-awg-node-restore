@@ -82,3 +82,15 @@ def test_data_dir_owned_by_service_user(host):
     assert d.user == "awgram"
     assert d.group == "awgram"
     assert d.mode == 0o750
+
+
+def test_manage_script_reachable_by_service_user(host):
+    # Регрессия: ACL на manage-скрипт (rx) и его родительские каталоги
+    # /root, /root/awg (x — проход) должны быть выставлены ДО install.sh,
+    # иначе сервис (User=awgram) падает «manage_script не найден».
+    script = host.file("/root/awg/manage_amneziawg.sh")
+    assert script.exists
+    # NB: после ACL stat().st_mode в group-битах отражает ACL-mask, поэтому
+    # режим файла здесь не проверяем на конкретное значение (был бы 0750).
+    # awgram читает скрипт сквозь /root (0700 root) — значит ACL применён.
+    assert host.run("runuser -u awgram -- test -r /root/awg/manage_amneziawg.sh").rc == 0

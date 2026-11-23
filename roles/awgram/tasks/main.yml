@@ -77,6 +77,89 @@
   # живой базы копировать нельзя (потеряются данные бота).
   when: awgram_db_src_stat.stat.exists
 
+# --- ACL для доступа awgram к manage-скрипту и конфигам (hardened) ---
+# Сервис работает от пользователя awgram (User=awgram), а manage-скрипт и
+# конфиги лежат в /root/awg (0700 root, приватные ключи) и
+# /etc/amnezia/amneziawg. Upstream install.sh ставит ACL только на clients_dir,
+# поэтому остальное — здесь, идемпотентно, на КАЖДОМ прогоне. ВАЖНО: до вызова
+# install.sh — установщик в конце сам стартует сервис (User=awgram), которому
+# доступ нужен уже в этот момент; иначе сервис падает («manage_script не
+# найден»), install.sh возвращает ненулевой код, и плейбук останавливается до
+# этих задач.
+
+- name: Установить пакет acl (setfacl/getfacl, hardened)
+  ansible.builtin.package:
+    name: acl
+    state: present
+  when: awgram_mode == "hardened"
+
+- name: Проверить наличие manage-скрипта (объект ACL)
+  ansible.builtin.stat:
+    path: "{{ awgram_manage_script }}"
+  register: awgram_manage_script_stat
+
+- name: Проверить наличие конфигов AmneziaWG (объекты ACL)
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/amnezia/amneziawg/awg0.conf
+    - /root/awg/awg_common.sh
+    - /root/awg/awgsetup_cfg.init
+    - /root/awg/manage_amneziawg.log
+  register: awgram_awg_files_stat
+
+- name: Перечислить существующие каталоги-предки (проход к manage-скрипту и awg0.conf)
+  ansible.builtin.shell: |
+    walk() {
+      local p="$1"
+      while [ "$p" != "/" ]; do
+        [ -d "$p" ] && echo "$p"
+        p=$(dirname "$p")
+      done
+    }
+    walk "{{ awgram_manage_script | dirname }}"
+    walk "/etc/amnezia/amneziawg"
+  register: awgram_acl_parent_dirs
+  changed_when: false
+  when: awgram_mode == "hardened"
+
+- name: ACL (rx) на manage-скрипт для awgram (hardened)
+  ansible.posix.acl:
+    path: "{{ awgram_manage_script }}"
+    entity: "{{ awgram_system_user }}"
+    etype: user
+    permissions: rx
+    state: present
+  when:
+    - awgram_mode == "hardened"
+    - awgram_manage_script_stat.stat.exists
+
+- name: ACL (x — проход) на каталоги-предки для awgram (hardened)
+  ansible.posix.acl:
+    path: "{{ item }}"
+    entity: "{{ awgram_system_user }}"
+    etype: user
+    permissions: x
+    state: present
+  loop: "{{ awgram_acl_parent_dirs.stdout_lines | default([]) }}"
+  loop_control:
+    label: "{{ item }}"
+  when: awgram_mode == "hardened"
+
+- name: ACL (r) на конфиги AmneziaWG для awgram (hardened)
+  ansible.posix.acl:
+    path: "{{ item.item }}"
+    entity: "{{ awgram_system_user }}"
+    etype: user
+    permissions: r
+    state: present
+  loop: "{{ awgram_awg_files_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - awgram_mode == "hardened"
+    - item.stat.exists
+
 # --- BOT-01: первичная установка upstream install.sh (пиннинг + hardened) ---
 
 - name: Проверить, установлен ли уже awgram (маркер upstream)
@@ -130,79 +213,6 @@
       ansible.builtin.file:
         path: "{{ awgram_installer_path }}"
         state: absent
-
-    # --- ACL для manage-скрипта в hardened-режиме ---
-    # Upstream install.sh ставит ACL только на clients_dir, но не на сам
-    # manage-скрипт и его родительские каталоги. awgram-user должен иметь
-    # доступ к скрипту для выполнения через sudoers. Путь может быть
-    # /root/awg/... — нужно выставить ACL на весь путь (включая /root).
-    - name: Выставить ACL на manage-скрипт для awgram (hardened)
-      ansible.builtin.command:
-        cmd: setfacl -m "u:{{ awgram_system_user }}:rx" "{{ awgram_manage_script }}"
-      changed_when: false
-      when: awgram_mode == "hardened"
-
-    - name: Выставить ACL на все родительские каталоги manage-скрипта для awgram (hardened)
-      ansible.builtin.shell:
-        cmd: >
-          set -e;
-          p="{{ awgram_manage_script }}";
-          while p=$(dirname "$p"); do
-            [ "$p" = "/" ] && break;
-            setfacl -m "u:{{ awgram_system_user }}:rx" "$p";
-          done
-      changed_when: false
-      when: awgram_mode == "hardened"
-
-# --- ACL для manage-скрипта и конфигов AmneziaWG (выполняется на КАЖДОМ прогоне) ---
-# Upstream install.sh ставит ACL только на clients_dir. awgram-user должен иметь
-# доступ к: manage-скрипту, его родительским каталогам, awg0.conf,
-# awg_common.sh, awgsetup_cfg.init, лог-файлу — и их родительским каталогам.
-# ВАЖНО: выполняется на КАЖДОМ прогоне, так как при пересборке VPS
-# setup.conf уже есть и установщик пропускается, но ACL может сброситься.
-
-- name: Выставить ACL на manage-скрипт для awgram (hardened)
-  ansible.builtin.command:
-    cmd: setfacl -m "u:{{ awgram_system_user }}:rx" "{{ awgram_manage_script }}"
-  changed_when: false
-  when: awgram_mode == "hardened"
-
-- name: Выставить ACL на все родительские каталоги manage-скрипта для awgram (hardened)
-  ansible.builtin.shell:
-    cmd: >
-      set -e;
-      p="{{ awgram_manage_script }}";
-      while p=$(dirname "$p"); do
-        [ "$p" = "/" ] && break;
-        setfacl -m "u:{{ awgram_system_user }}:rx" "$p";
-      done
-  changed_when: false
-  when: awgram_mode == "hardened"
-
-- name: Выставить ACL на awg0.conf и родительские каталоги для awgram (hardened)
-  ansible.builtin.shell:
-    cmd: >
-      set -e;
-      p="/etc/amnezia/amneziawg/awg0.conf";
-      setfacl -m "u:{{ awgram_system_user }}:r" "$p";
-      while p=$(dirname "$p"); do
-        [ "$p" = "/" ] && break;
-        setfacl -m "u:{{ awgram_system_user }}:rx" "$p";
-      done
-  changed_when: false
-  when: awgram_mode == "hardened"
-
-- name: Выставить ACL на awg_common.sh, awgsetup_cfg.init, лог для awgram (hardened)
-  ansible.builtin.command:
-    cmd: setfacl -m "u:{{ awgram_system_user }}:r" "{{ item }}"
-  loop:
-    - "/root/awg/awg_common.sh"
-    - "/root/awg/awgsetup_cfg.init"
-    - "/root/awg/manage_amneziawg.log"
-  changed_when: false
-  failed_when: false
-  when: awgram_mode == "hardened"
-  # failed_when: false для лог-файла — он может не существовать до первого запуска
 
 # --- BOT-02: гарантированное обновление токена в /etc/awgram/env ---
 # install.sh запускается только при первом развёртывании (нет setup.conf).
