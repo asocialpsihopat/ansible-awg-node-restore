@@ -41,6 +41,9 @@
       failed_when: >-
         dnsmasq_awg0_addr.rc != 0
         and 'File exists' not in dnsmasq_awg0_addr.stderr
+      vars:
+        awg0_server_ip: "10.13.1.1"
+        awg0_network: "10.13.1.0/24"
 
     - name: Каталог drop-in на момент prepare
       ansible.builtin.file:

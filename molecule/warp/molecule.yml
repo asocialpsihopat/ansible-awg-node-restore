@@ -32,6 +32,9 @@ provisioner:
         warp_wgcf_sha256: 1fc10ea610b7fcaf909d6e51bfe91caa9669a9f407911e495f40e487a8e370a9  # pragma: allowlist secret (sha256 тестовой фикстуры)
 verifier:
   name: testinfra
+  env:
+    PATH: "/home/samson/work/ansible-vpn/.venv/bin:${PATH}"
+    PYTHONPATH: "/home/samson/work/ansible-vpn/.venv/lib/python3.13/site-packages"
 scenario:
   test_sequence:
     - dependency

@@ -1,35 +1,85 @@
 ---
 # Подготовка контейнера для проверки ОЧИСТКИ при отключении Telegram (RT-TG-01).
 # Сначала поднимаем dummy-интерфейсы и кладём оффлайн-фикстуру CIDR, затем
-# применяем роль routing с ВКЛЮЧЁННОЙ опцией Telegram — чтобы в контейнере
+# применяем роль telegram с ВКЛЮЧЁННОЙ опцией Telegram — чтобы в контейнере
 # реально появились юниты/drop-in/скрипт/правило/таблица. Converge
 # (awg_telegram_route_enabled: false) обязан их убрать.
+# Базовый каскад (PostUp/PreDown awg1.conf и warp.conf) добавляем вручную,
+# так как этот сценарий не включает роли awg_client и warp.
 - name: Подготовка
   hosts: all
+  vars:
+    awg0_network: "10.13.1.0/24"
+    awg0_server_ip: "10.13.1.1"
+    awg1_endpoint_ip: "203.0.113.10"
+    routing_rf_table: 200
+    routing_rf_pref: 50
+    routing_base_table: 100
+    routing_base_pref: 100
+    routing_rule_pref_endpoint: 10000
   tasks:
     - name: Обновить кэш apt
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 600
 
-    - name: Установить iproute2
+    - name: Установить iproute2 и iptables
       ansible.builtin.package:
-        name: iproute2
+        name:
+          - iproute2
+          - iptables
         state: present
 
-    - name: Создать dummy-интерфейс awg1 (имитация туннеля)
+    - name: Создать dummy-интерфейсы awg0 (клиенты), awg1 (туннель) и warp
       ansible.builtin.command:
-        cmd: ip link add awg1 type dummy
-        creates: /sys/class/net/awg1
+        cmd: ip link add {{ item }} type dummy
+        creates: "/sys/class/net/{{ item }}"
+      loop:
+        - awg0
+        - awg1
+        - warp
 
-    - name: Поднять dummy-интерфейс awg1
+    - name: Поднять dummy-интерфейсы
       ansible.builtin.command:
-        cmd: ip link set awg1 up
-      # Обоснование: установка up на уже поднятый линк ничего не меняет —
-      # команда по природе идемпотентна, changed=True от ansible лжив.
+        cmd: ip link set {{ item }} up
+      loop:
+        - awg0
+        - awg1
+        - warp
       changed_when: false
 
-    # Оффлайн-фикстура CIDR (как в основном сценарии routing) — до include_role,
+    - name: Адрес awg0 (клиентская сеть, src для ip route get)
+      ansible.builtin.command:
+        cmd: ip addr add 10.13.1.1/24 dev awg0
+      register: awg0_addr
+      changed_when: awg0_addr.rc == 0
+      failed_when: >-
+        awg0_addr.rc != 0 and 'File exists' not in awg0_addr.stderr
+
+    # Базовый каскад (PostUp awg1.conf): base cascade table 100 + endpoint protection
+    - name: Базовый каскад — правило base cascade (iif awg0 lookup 100 priority 100)
+      ansible.builtin.command:
+        cmd: ip rule add iif awg0 lookup 100 priority 100
+      changed_when: true
+
+    - name: Базовый каскад — endpoint protection (to endpoint lookup main priority 10000)
+      ansible.builtin.command:
+        cmd: ip rule add to 203.0.113.10/32 lookup main priority 10000
+      changed_when: true
+
+    # RF rule (PostUp warp.conf): РФ-трафик → таблица 200 priority 50
+    - name: RF rule — iif awg0 lookup 200 priority 50
+      ansible.builtin.command:
+        cmd: ip rule add iif awg0 lookup 200 priority 50
+      changed_when: true
+
+    # Фикстура РФ-префикса в таблице BGP-фида (заполняет BIRD в production)
+    - name: Фикстура РФ-префикса в таблице BGP-фида
+      ansible.builtin.command:
+        cmd: ip route replace 5.255.255.242/32 dev warp table 200
+      changed_when: true
+
+    # Оффлайн-фикстура CIDR (как в основном сценарии telegram) — до include_role,
     # т.к. скрипт Telegram читает её при первом запуске.
     - name: Каталог тестовых фикстур (Telegram CIDR)
       ansible.builtin.file:
@@ -41,18 +91,18 @@
 
     - name: Скопировать фикстуру списка CIDR Telegram
       ansible.builtin.copy:
-        src: ../routing/files/telegram-cidr.txt
+        src: ../telegram/files/telegram-cidr.txt
         dest: /usr/share/awg-test/telegram-cidr.txt
         owner: root
         group: root
         mode: "0644"
 
     # Применить роль с ВКЛЮЧЁННЫМ Telegram (создать артефакты для последующей
-    # очистки в converge). routing_telegram_enabled — внутренняя переменная роли
+    # очистки в converge). telegram_enabled — внутренняя переменная роли
     # (по умолчанию "{{ awg_telegram_route_enabled | default(true) }}").
-    - name: Применить routing с включённым Telegram (создать артефакты)
+    - name: Применить telegram с включённым Telegram (создать артефакты)
       ansible.builtin.include_role:
-        name: routing
+        name: telegram
       vars:
-        routing_telegram_enabled: true
-        routing_telegram_cidr_url: file:///usr/share/awg-test/telegram-cidr.txt
+        telegram_enabled: true
+        telegram_cidr_url: file:///usr/share/awg-test/telegram-cidr.txt

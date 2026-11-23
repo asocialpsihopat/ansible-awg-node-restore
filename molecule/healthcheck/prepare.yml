@@ -2,18 +2,30 @@
 # Подготовка контейнера healthcheck:
 # 1) dummy-интерфейсы awg1/warp (имитация туннелей) и фикстура BGP-таблицы;
 # 2) shim'ы ping, systemctl, awg, birdc, управляемые тестами (TST-03).
+# apt update выполняется только если нужно установить пакеты.
 - name: Подготовка
   hosts: all
   tasks:
-    - name: Обновить кэш apt
+    - name: Проверить наличие iproute2 и curl
+      ansible.builtin.command:
+        cmd: which ip curl
+      register: tools_check
+      changed_when: false
+      failed_when: false
+
+    - name: Обновить кэш apt (если нужно установить пакеты)
       ansible.builtin.apt:
         update_cache: true
-        cache_valid_time: 600
+        cache_valid_time: 0
+      when: tools_check.rc != 0
 
-    - name: Установить iproute2 (dummy-интерфейсы, таблицы маршрутов)
+    - name: Установить iproute2 и curl (если отсутствуют)
       ansible.builtin.package:
-        name: iproute2
+        name:
+          - iproute2
+          - curl
         state: present
+      when: tools_check.rc != 0
 
     - name: Создать dummy-интерфейсы awg1 и warp (имитация туннелей)
       ansible.builtin.command:

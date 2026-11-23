@@ -25,6 +25,9 @@ provisioner:
         awg_telegram_route_enabled: false
 verifier:
   name: testinfra
+  env:
+    PATH: "/home/samson/work/ansible-vpn/.venv/bin:${PATH}"
+    PYTHONPATH: "/home/samson/work/ansible-vpn/.venv/lib/python3.13/site-packages"
 scenario:
   test_sequence:
     - dependency

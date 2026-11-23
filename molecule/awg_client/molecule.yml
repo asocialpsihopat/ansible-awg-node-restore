@@ -22,6 +22,9 @@ provisioner:
         awg_client_conf_src: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}/molecule/awg_client/files/awg1.conf"
 verifier:
   name: testinfra
+  env:
+    PATH: "/home/samson/work/ansible-vpn/.venv/bin:${PATH}"
+    PYTHONPATH: "/home/samson/work/ansible-vpn/.venv/lib/python3.13/site-packages"
 scenario:
   test_sequence:
     - dependency

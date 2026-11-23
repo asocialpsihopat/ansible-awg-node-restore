@@ -27,6 +27,9 @@ provisioner:
         dnsmasq_add_subnet: "46.8.100.195/24"
 verifier:
   name: testinfra
+  env:
+    PATH: "/home/samson/work/ansible-vpn/.venv/bin:${PATH}"
+    PYTHONPATH: "/home/samson/work/ansible-vpn/.venv/lib/python3.13/site-packages"
 scenario:
   test_sequence:
     - dependency

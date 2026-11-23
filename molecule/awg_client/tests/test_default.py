@@ -2,8 +2,6 @@
 
 import re
 
-import pytest
-
 
 def test_conf_deployed_with_600_root(host):
     conf = host.file("/etc/amnezia/amneziawg/awg1.conf")
@@ -19,12 +17,29 @@ def test_conf_contains_table_off(host):
     assert "Table = off" in content
 
 
-def test_conf_content_matches_fixture(host):
-    # CL-01: содержимое соответствует (расшифрованному) исходнику.
-    fixture = host.file(
-        "/root/awg1-fixture.conf"  # prepare копирует для сверки
-    )
-    assert host.file("/etc/amnezia/amneziawg/awg1.conf").content_string == fixture.content_string
+def test_conf_transformed_correctly(host):
+    # CL-01/CL-02: конфиг трансформирован — DNS удалён, Table=off, PostUp/PreDown добавлены,
+    # обфускация сохранена verbatim, секция Peer не изменена.
+    content = host.file("/etc/amnezia/amneziawg/awg1.conf").content_string
+    # Исходные параметры сохранены
+    assert "PrivateKey = REDACTED-FIXTURE-AWG1-PRIVATE-KEY" in content
+    assert "Address = 10.8.2.2/32" in content
+    assert "PublicKey = REDACTED-FIXTURE-AWG1-PUBLIC-KEY" in content
+    assert "Endpoint = 203.0.113.10:51820" in content
+    assert "AllowedIPs = 0.0.0.0/0" in content
+    assert "PersistentKeepalive = 25" in content
+    # DNS удалён (в фикстуре его нет, но проверяем)
+    assert "DNS =" not in content
+    # Table = off присутствует
+    assert "Table = off" in content
+    # PostUp/PreDown для base cascade добавлены
+    assert "ip rule add iif awg0 lookup 100 priority 100" in content
+    assert "ip route replace default dev %i table 100" in content
+    assert "MASQUERADE" in content
+    assert "FORWARD" in content
+    # PreDown также присутствует
+    assert "ip rule del iif awg0 lookup 100" in content
+    assert "ip route flush table 100" in content
 
 
 def test_dropin_after_and_wants(host):

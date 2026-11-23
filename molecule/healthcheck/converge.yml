@@ -6,6 +6,12 @@
   vars_files:
     - ../../group_vars/all/main.yml
   pre_tasks:
+    # Установить curl для роли telegram (в контейнере может отсутствовать).
+    - name: Установить curl (для telegram role)
+      ansible.builtin.package:
+        name: curl
+        state: present
+      become: true
     # Тестовые переопределения через set_fact: по приоритету переменных
     # set_fact выше play vars_files, иначе групповое значение перебило бы
     # molecule host_vars (на это указал первый прогон).
@@ -17,5 +23,5 @@
         healthcheck_birdc_bin: /usr/local/testbin/birdc
         awg_health_prom_enabled: true
   roles:
-    - role: routing
+    - role: telegram
     - role: healthcheck

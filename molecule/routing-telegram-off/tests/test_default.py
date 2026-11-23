@@ -43,7 +43,7 @@ def test_telegram_timer_absent(host):
 
 
 def test_telegram_rule_absent(host):
-    assert not re.search(r"^15000:", _rules(host), re.M), "правило Telegram осталось"
+    assert not re.search(r"^25:.*lookup 102", _rules(host), re.M), "правило Telegram осталось"
 
 
 def test_telegram_table_empty(host):
@@ -53,6 +53,7 @@ def test_telegram_table_empty(host):
 
 def test_base_routing_still_works(host):
     # Отключение опции не должно ломать базовый каскад (RT-03/RT-06).
+    # Новый базовый каскад: table 100, pref 100 (не 30000/101)
     rules = _rules(host)
-    assert re.search(r"^30000:.*lookup 101", rules, re.M)
+    assert re.search(r"^100:.*iif awg0 lookup 100", rules, re.M)
     assert re.search(r"^10000:.*lookup main", rules, re.M)

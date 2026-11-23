@@ -58,7 +58,7 @@
         mode: "0644"
         content: |
           log syslog all;
-          router id 192.0.2.1;
+          router id 203.0.113.10;
           protocol device { scan time 10; }
           protocol kernel kernel_main {
             learn;
