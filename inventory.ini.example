@@ -1,6 +1,9 @@
 # Шаблон инвентаря. Скопируйте в inventory.local.ini (игнорируется .gitignore)
 # и укажите реальный адрес сервера. НЕ коммитить реальный хост в этот файл:
 # репозиторий публичный.
+#
+# ВАЖНО: inline-комментарии (# ...) в значениях INI НЕ работают —
+# они становятся частью значения. Пишите комментариями на ОТДЕЛЬНЫХ строках.
 
 # healthcheck: awg1_internal_ip — ВНУТРЕННИЙ IP УДАЛЁННОГО AWG1-ШЛЮЗА
 # (endpoint awg1 на удалённом сервере), используется healthcheck для
@@ -10,6 +13,10 @@
 # entry-server ansible_host=<РЕАЛЬНЫЙ_IP> ansible_user=root
 
 [entry:vars]
-# awg1_internal_ip=10.8.1.1        # Внутренний IP удалённого AWG1 (на удалёнке)
-# dnsmasq_add_subnet=46.8.100.195/24  # Подсеть для add-subnet (вместе с адресом awg1)
+# awg1_internal_ip=10.8.1.1
+# Внутренний IP удалённого AWG1 (endpoint awg1 на удалённом сервере)
+
+# dnsmasq_add_subnet=46.8.100.195/24
+# Подсеть для add-subnet (EDNS Client Subnet), задаётся вместе с адресом awg1
+
 # ansible_python_interpreter=/usr/bin/python3
