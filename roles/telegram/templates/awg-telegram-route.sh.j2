@@ -8,12 +8,16 @@
 # `curl --interface` отрабатывает. Статические маршруты работают для ЛЮБОГО
 # процесса на сервере и не зависят от особенностей HTTP-библиотек.
 #
-# Отличие от оригинала: маршруты кладутся НЕ в main, а в отдельную таблицу
-# (TABLE) с ip rule на приоритете RULE_PREF (между endpoint-защитой и
-# РФ-правилом). Причина: Telegram заблокирован в РФ, его CIDRs попадают в
-# BGP-фид antifilter (таблица РФ) — в main-таблице они были бы перекрыты
-# правилом РФ (20000) и ушли через WARP вместо awg1. Таблица TABLE не содержит
-# default: пакеты, не попавшие в список, проходят к следующим правилам.
+# Отличие от оригинала: маршруты кладутся в ДВЕ таблицы:
+# 1. Отдельная таблица TABLE (102) с ip rule `iif awg0 lookup TABLE` приоритете
+#    RULE_PREF (между endpoint-защитой и РФ-правилом) — для клиентского трафика.
+#    Причина: Telegram заблокирован в РФ, его CIDRs попадают в BGP-фид antifilter
+#    (таблица 200, pref 50): без перехвата клиентский трафик ушёл бы через WARP.
+#    Правило `iif awg0` перехватывает ТОЛЬКО клиентский трафик, не ломая серверный.
+# 2. Main table — для серверного трафика (awgram bot и др. процессы).
+#    Серверный трафик не попадает под RF-правило (iif awg0), поэтому main table
+#    безопасен: маршруты Telegram уйдут через awg1, не перекрывая RF.
+# Обе таблицы НЕ содержат default — нематч-пакеты проходят к следующим правилам.
 #
 # Источник списка — официальный https://core.telegram.org/resources/cidr.txt;
 # каждый успешный запуск обновляет кэш. При недоступности источника
@@ -77,10 +81,17 @@ SUBCMD="${1:-up}"
 
 case "$SUBCMD" in
     down)
-        # Удалить правило и очистить таблицу
+        # Удалить правило и очистить обе таблицы
         ip rule del pref "$RULE_PREF" 2>/dev/null || true
         ip route flush table "$TABLE" 2>/dev/null || true
-        log ok subcommand=down detail="правило и таблица очищены"
+        # Также удалить Telegram-маршруты из main table (идемпотентно).
+        while read -r cidr; do
+            [ -z "$cidr" ] && continue
+            [[ "$cidr" == *:* ]] && continue
+            [[ "$cidr" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]] || continue
+            ip route del "$cidr" dev "$AWG1_DEV" table main 2>/dev/null || true
+        done <<< "$FALLBACK_CIDRS"
+        log ok subcommand=down detail="правило и таблицы очищены"
         exit 0
         ;;
     up)
@@ -136,7 +147,10 @@ apply_cidr() {
         return 0
     fi
     # replace идемпотентен (RT-TG-04): повторный запуск не создаёт дубликатов.
+    # Таблица TABLE (102) — для клиентского трафика (iif awg0 rule).
     ip route replace "$cidr" dev "$AWG1_DEV" table "$TABLE"
+    # Main table — для серверного трафика (awgram и др. процессы).
+    ip route replace "$cidr" dev "$AWG1_DEV" table main
     applied=$((applied + 1))
 }
 
@@ -146,9 +160,13 @@ else
     while read -r cidr; do apply_cidr "$cidr"; done <<< "$FALLBACK_CIDRS"
 fi
 
-# Правило добавляем, только если его нет (идемпотентность, аналог RT-05).
-if ! ip rule show | grep -Eq "^${RULE_PREF}:.*lookup ${TABLE}( |$)"; then
-    ip rule add pref "$RULE_PREF" lookup "$TABLE"
+# Правило для клиентского трафика: iif awg0 lookup TABLE.
+# НЕ используем `from all` — это ломает не-Telegram трафик клиентов
+# (перехватывает всё в таблицу без default route).
+# Удалить старое правило `from all lookup TABLE` (если осталось от старых версий).
+ip rule del pref "$RULE_PREF" 2>/dev/null || true
+if ! ip rule show | grep -Eq "^${RULE_PREF}:.*iif ${AWG1_DEV} lookup ${TABLE}( |$)"; then
+    ip rule add pref "$RULE_PREF" iif awg0 lookup "$TABLE"
 fi
 
 [ "$applied" -gt 0 ] || die "ни одного маршрута не применено — список CIDR пуст?"
