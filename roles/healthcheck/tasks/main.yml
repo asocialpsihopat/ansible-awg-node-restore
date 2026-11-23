@@ -1,5 +1,5 @@
 ---
-# Роль healthcheck — watchdog'и WARP и awg1 (ТЗ 3.5).
+# Роль healthcheck — watchdog'и WARP и awg1 (ТЗ 3.7).
 
 - name: Assert — задан внутренний IP AWG1 для health-check
   ansible.builtin.assert:

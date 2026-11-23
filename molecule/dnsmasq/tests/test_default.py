@@ -1,4 +1,4 @@
-"""Testinfra-проверки роли dnsmasq (раздел 3.7 ТЗ, DoD A.6).
+"""Testinfra-проверки роли dnsmasq (раздел 3.6 ТЗ, DoD A.6).
 
 Проверяется:
 - конфиг рендерится в drop-in /etc/dnsmasq.d/awg-dns.conf (не в /etc/dnsmasq.conf);

@@ -41,8 +41,9 @@
   ansible.builtin.set_fact:
     awg1_endpoint_ip: >-
       {{ awg_client_conf_content | regex_findall('^Endpoint\s*=\s*(\S+):', multiline=True) | first | default('', true) }}
-  # Примечание: если endpoint — доменное имя, оно разрешено ролью routing
-  # при генерации awg-routing.env (scoping). Здесь оставляем как есть.
+  # Примечание: извлекается хост endpoint'а; RT-06 строит `ip rule to <ip>/32`
+  # (маршрут через основного провайдера). Предполагается IP-эндпойнт —
+  # доменные имена здесь не резолвятся.
 
 - name: Создать каталог конфигов /etc/amnezia/amneziawg
   ansible.builtin.file:

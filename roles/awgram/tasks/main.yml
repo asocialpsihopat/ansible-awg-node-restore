@@ -1,5 +1,5 @@
 ---
-# Роль awgram — Telegram-бот управления awg0 (ТЗ 3.6, BOT-01..BOT-05).
+# Роль awgram — Telegram-бот управления awg0 (ТЗ 3.8, BOT-01..BOT-05).
 
 - name: Assert — секреты бота заданы в vault (BOT-02)
   ansible.builtin.assert:

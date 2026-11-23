@@ -1,5 +1,5 @@
 ---
-# Роль dnsmasq — DNS для VPN-клиентов (раздел 3.5 ТЗ).
+# Роль dnsmasq — DNS для VPN-клиентов (раздел 3.6 ТЗ).
 # Воспроизводит конфигурацию старого сервера; DNS клиентов не меняется.
 # Конфиг рендерится в drop-in /etc/dnsmasq.d/awg-dns.conf (DoD A.6),
 # дистрибутивный /etc/dnsmasq.conf остаётся нетронутым.
@@ -61,7 +61,7 @@
         content: |
           # /etc/dnsmasq.conf — дистрибутивный конфиг Debian.
           # Активной конфигурации нет: настройки VPN-резолвера лежат в
-          # /etc/dnsmasq.d/awg-dns.conf (роль dnsmasq, ТЗ 3.5). Прежняя
+          # /etc/dnsmasq.d/awg-dns.conf (роль dnsmasq, ТЗ 3.6). Прежняя
           # версия этого файла сохранена рядом как *.pre-ansible-*.
         dest: /etc/dnsmasq.conf
         owner: root

@@ -146,6 +146,7 @@ wgcf 2.2.32, awgram v0.13.4) и проверяются `tests/test_pinning.py`;
 molecule test -s awg_client
 molecule test -s warp
 molecule test -s telegram           # Telegram-маршрутизация (up/down, timer 4h)
+molecule test -s routing-telegram-off  # полная очистка при отключении опции
 molecule test -s dnsmasq
 molecule test -s healthcheck        # WARP/awg1/BGP-наблюдаемость (20 проверок)
 molecule test -s awgram

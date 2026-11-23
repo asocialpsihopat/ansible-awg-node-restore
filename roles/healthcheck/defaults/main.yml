@@ -1,5 +1,5 @@
 ---
-# Роль healthcheck — watchdog'и WARP и awg1 (ТЗ 3.5, HC-W1..HC-A5) и
+# Роль healthcheck — watchdog'и WARP и awg1 (ТЗ 3.7, HC-W1..HC-A5) и
 # наблюдаемость BGP-сессии antifilter (WR-02).
 # Общие принципы: systemd timers + oneshot-скрипты; машиночитаемый статус
 # (exit 0/1 + STATUS=... в stdout, journald и файл с logrotate); готовность
@@ -11,14 +11,9 @@ healthcheck_lib_dir: /usr/local/lib/awg-health
 healthcheck_config_path: /etc/default/awg-health
 healthcheck_state_dir: "{{ awg_health_dir }}"
 
-# Скрипт переключения маршрутов УДАЛЁН: check-warp.sh теперь использует
-# прямое управление ip rule (switch_routing fallback/warp) без внешнего скрипта.
-# Переменная оставлена для обратной совместимости (не используется).
-healthcheck_routing_script: ""
-
-# Сервисы. ПРИМЕЧАНИЕ: ТЗ HC-W3 упоминает awg-quick@warp, а acceptance-критерий
-# №1 — wg-quick@warp (нативный WireGuard, WR-01). По acceptance берём wg-quick;
-# переменные общие (group_vars), так как используются и env-конфигом скриптов.
+# Сервисы. WARP поднимается через awg-quick@warp (AmneziaWG, нативный WG-профиль),
+# не wg-quick@warp; переменные общие (group_vars), так как используются и
+# env-конфигом скриптов.
 # warp_watchdog_service и awg1_watchdog_service — в group_vars/all/main.yml.
 
 # Внутренний IP AWG1 — awg1_internal_ip в group_vars (общая для ролей).

@@ -1,7 +1,7 @@
 [Unit]
 Description=Watchdog WARP: ping + рестарт + немедленный fallback РФ-трафика
 # Порядок: проверка имеет смысл только когда интерфейсы и правила на месте.
-After=network-online.target awg-routing.service awg-quick@awg1.service wg-quick@warp.service
+After=network-online.target awg-quick@awg1.service awg-quick@warp.service
 Wants=network-online.target
 
 [Service]

@@ -23,7 +23,7 @@ awg0_server_ip: "10.13.1.1"
 # а versions проверяются tests/test_pinning.py. Общей «ссылки на latest» нет:
 # обновление версии — осознанная правка defaults + повторный acceptance.
 
-# --- Health-check (раздел 3.5 ТЗ) ---
+# --- Health-check (раздел 3.7 ТЗ) ---
 # Периоды таймеров; RandomizedDelaySec распределяет нагрузку.
 warp_watchdog_interval_sec: 180      # HC-W1: 2–5 минут
 warp_watchdog_random_delay_sec: 60
@@ -57,6 +57,8 @@ routing_base_table: 100      # awg1 default (не-РФ трафик клиент
 routing_base_pref: 100
 routing_rf_table: 200        # BIRD РФ-префиксы dev warp (warp_routetable ссылается сюда)
 routing_rf_pref: 50
+# Telegram-маршруты (RT-TG-01, роль telegram): приоритет выше RF(50) и base(100).
+routing_telegram_pref: 25
 
 # --- Маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04) ---
 # Пользовательские (инвентарные) переменные ТЗ; внутренние значения роли —
@@ -70,7 +72,7 @@ awg_telegram_route_enabled: true
 # список со временем меняется, диапазоны Telegram меняются редко — 4 ч достаточно.
 awg_telegram_route_interval: "4h"
 
-# --- Watchdog'и (раздел 3.5 ТЗ; общие для роли healthcheck и её env-конфига) ---
+# --- Watchdog'и (раздел 3.7 ТЗ; общие для роли healthcheck и её env-конфига) ---
 # WARP поднимается через awg-quick@warp (AmneziaWG, нативный WG).
 # awg1 поднимается через awg-quick@awg1.
 warp_watchdog_service: awg-quick@warp
@@ -79,7 +81,7 @@ awg1_watchdog_service: awg-quick@awg1
 # переменная, задаётся в inventory (host_vars/[хост].yml или [entry:vars]).
 # Роль healthcheck fail'ится, если она не задана (assert).
 
-# --- awgram (раздел 3.6 ТЗ) ---
+# --- awgram (раздел 3.8 ТЗ) ---
 # Пути и версия заданы в roles/awgram/defaults (пиннинг install.sh v0.13.4);
 # здесь — только то, что может отличаться на конкретном хосте.
 awgram_data_dir: /var/lib/awgram

@@ -1,6 +1,6 @@
 ---
 # Роль awgram — Telegram-бот управления awg0 через upstream awgram
-# (ТЗ 3.6, BOT-01..BOT-05). Установка идёт штатным install.sh проекта
+# (ТЗ 3.8, BOT-01..BOT-05). Установка идёт штатным install.sh проекта
 # ekuraev/awgram: он скачивает бинарник с проверкой sha256, пишет
 # /etc/awgram/config.toml и /etc/awgram/env, ставит сервис и awgram-setup.
 #

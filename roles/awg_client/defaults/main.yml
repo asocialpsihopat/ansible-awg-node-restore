@@ -21,6 +21,7 @@ awg_client_dropin_file: awg-client-order.conf
 # Используется централизованная переменная awg0_network из group_vars/all/main.yml.
 # В шаблоне awg1.conf.j2 обращаемся к ней напрямую.
 
-# NB: awg1_endpoint_ip (IP endpoint AWG1) — общая переменная для ролей
-# (routing использует её для защиты от петли RT-06); заполняется set_fact'ом
-# этой роли из конфига awg1. В defaults не объявляется (var-naming: prefix).
+# NB: awg1_endpoint_ip (IP endpoint AWG1) — переменная для RT-06 (защита от
+# петли): используется в шаблоне awg1.conf.j2 (`ip rule to <ip>/32 lookup main`);
+# заполняется set_fact'ом этой роли из конфига awg1. В defaults не объявляется
+# (var-naming: prefix).
