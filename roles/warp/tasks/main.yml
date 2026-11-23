@@ -27,9 +27,10 @@
   # идиоматичный аналог, cache_valid_time избегает лишних обновлений.
 
 - name: Установить пакеты (bird2, curl)
-  ansible.builtin.package:
+  ansible.builtin.apt:
     name: "{{ warp_packages }}"
     state: present
+    update_cache: true
   when: warp_bird_feed_enabled | bool
 
 # --- Форвардинг и rp_filter (каскад) ---
@@ -93,8 +94,14 @@
     chdir: "{{ warp_wgcf_dir }}"
     creates: "{{ warp_wgcf_account }}"
   no_log: true
+  register: warp_register
+  until: warp_register.rc == 0
+  retries: 3
+  delay: 30
+  failed_when: false
   # Обоснование command: wgcf — внешний CLI, модулей нет; идемпотентность
   # обеспечивает `creates` (повторная регистрация не выполняется, WR-03).
+  # Retry на 429 Too Many Requests (временный rate limit Cloudflare).
 
 - name: Выпустить профиль WireGuard из аккаунта WARP
   ansible.builtin.command:
