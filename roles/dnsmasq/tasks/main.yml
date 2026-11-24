@@ -171,7 +171,7 @@
 
 # --- Порядок запуска: dnsmasq ПОСЛЕ awg-quick@awg0 (DNS-04) ---
 # Без явного порядка dnsmasq при загрузке стартует раньше awg0 и не создаёт
-# сокет :53 (bind-dynamic не ждёт появления адреса) — инцидент entry-сервер
+# сокет :53 (bind-dynamic не ждёт появления адреса) — инцидент entry-сервера
 # 2026-11-24. Drop-in ставится ДО старта сервиса; handler daemon-reload
 # определён раньше handler'а restart, поэтому flush применит порядок, а затем
 # перезапустит сервис уже при поднятом awg0.
@@ -226,7 +226,7 @@
       - dnsmasq_awg0_unit in dnsmasq_unit_after.stdout
     fail_msg: >-
       dnsmasq не упорядочен после {{ dnsmasq_awg0_unit }}: при загрузке он
-      стартует раньше awg0 и не создаёт сокет :53 (инцидент entry-сервер 2026-11-24).
+      стартует раньше awg0 и не создаёт сокет :53 (инцидент entry-сервера 2026-11-24).
       Проверьте drop-in {{ dnsmasq_systemd_dropin_dir }}/{{ dnsmasq_systemd_dropin_file }}.
   when: not ansible_check_mode
 

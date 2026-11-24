@@ -93,7 +93,7 @@ def test_clients_dns_not_modified(host):
     assert not host.file("/root/awg/awgsetup_cfg.init").exists
 
 
-# Регрессия инцидента entry-сервер 2026-11-24: при загрузке dnsmasq стартовал раньше
+# Регрессия инцидента entry-сервера 2026-11-24: при загрузке dnsmasq стартовал раньше
 # awg-quick@awg0 и не создавал сокет :53. Порядок задаётся drop-in'ом; проверяем
 # и сам файл, и ФАКТИЧЕСКИ применённый порядок юнита.
 

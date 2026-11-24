@@ -64,7 +64,7 @@ ln -s ~/secrets/ansible-vpn/awgram.db        files/awgram.db   # опциона�
 > правило оживёт и даст fail-open (утечка трафика при падении awg1); при
 > несовпадении — fail-closed по случайности. Для гарантии fail-closed
 > используется RT-07 (явный DROP в FORWARD, роль `awg_client`). На удалённом
-> узле (удалённый узел) смена имени NIC ломает NAT каскада — см. TZ §7.
+> узле смена имени NIC ломает NAT каскада — см. TZ §7.
 
 ### 2. Vault-секреты
 
