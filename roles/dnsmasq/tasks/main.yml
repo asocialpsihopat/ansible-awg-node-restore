@@ -169,6 +169,32 @@
   register: dnsmasq_awg0_link
   check_mode: false
 
+# --- Порядок запуска: dnsmasq ПОСЛЕ awg-quick@awg0 (DNS-04) ---
+# Без явного порядка dnsmasq при загрузке стартует раньше awg0 и не создаёт
+# сокет :53 (bind-dynamic не ждёт появления адреса) — инцидент entry-сервер
+# 2026-11-24. Drop-in ставится ДО старта сервиса; handler daemon-reload
+# определён раньше handler'а restart, поэтому flush применит порядок, а затем
+# перезапустит сервис уже при поднятом awg0.
+
+- name: Создать каталог systemd drop-in для dnsmasq
+  ansible.builtin.file:
+    path: "{{ dnsmasq_systemd_dropin_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Развернуть drop-in порядка запуска (After/PartOf awg-quick@awg0)
+  ansible.builtin.template:
+    src: after-awg0.conf.j2
+    dest: "{{ dnsmasq_systemd_dropin_dir }}/{{ dnsmasq_systemd_dropin_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Systemd daemon-reload
+    - Перезапустить dnsmasq
+
 - name: Включить и запустить dnsmasq
   ansible.builtin.systemd:
     name: "{{ dnsmasq_service }}"
@@ -180,6 +206,29 @@
 - name: Применить handlers (перезапуск dnsmasq) до проверки сокетов
   ansible.builtin.meta: flush_handlers
   when: dnsmasq_awg0_link.stat.exists
+
+- name: Прочитать зависимости юнита dnsmasq (порядок запуска)
+  ansible.builtin.command:
+    cmd: systemctl show {{ dnsmasq_service }} -p After
+  register: dnsmasq_unit_after
+  changed_when: false
+  check_mode: false
+  # noqa: command-instead-of-module
+  # Обоснование: ansible.builtin.systemd НЕ поддерживает параметр show=After
+  # (Unsupported parameters for systemd module: show). systemctl show —
+  # единственный способ получить ФАКТИЧЕСКИ смёрженный порядок After= после
+  # daemon-reload (drop-in может не примениться без reload). Это read-only
+  # операция, check_mode:false обязателен для --check.
+
+- name: Assert — dnsmasq упорядочен после awg-quick@awg0 (DNS-04)
+  ansible.builtin.assert:
+    that:
+      - dnsmasq_awg0_unit in dnsmasq_unit_after.stdout
+    fail_msg: >-
+      dnsmasq не упорядочен после {{ dnsmasq_awg0_unit }}: при загрузке он
+      стартует раньше awg0 и не создаёт сокет :53 (инцидент entry-сервер 2026-11-24).
+      Проверьте drop-in {{ dnsmasq_systemd_dropin_dir }}/{{ dnsmasq_systemd_dropin_file }}.
+  when: not ansible_check_mode
 
 # --- Firewall: 53 только на awg0 ---
 

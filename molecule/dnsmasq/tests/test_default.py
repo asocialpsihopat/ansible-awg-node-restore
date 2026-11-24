@@ -91,3 +91,28 @@ def test_clients_dns_not_modified(host):
     # Роль не вызывает manage_amneziawg.sh modify и не правит awgsetup_cfg.init:
     # на чистом контейнере этих артефактов быть не должно вовсе.
     assert not host.file("/root/awg/awgsetup_cfg.init").exists
+
+
+# Регрессия инцидента entry-сервер 2026-11-24: при загрузке dnsmasq стартовал раньше
+# awg-quick@awg0 и не создавал сокет :53. Порядок задаётся drop-in'ом; проверяем
+# и сам файл, и ФАКТИЧЕСКИ применённый порядок юнита.
+
+ORDERING_DROPIN = "/etc/systemd/system/dnsmasq.service.d/10-after-awg0.conf"
+
+
+def test_ordering_dropin_installed(host):
+    dropin = host.file(ORDERING_DROPIN)
+    assert dropin.exists
+    assert dropin.user == "root"
+    assert dropin.group == "root"
+    assert dropin.mode == 0o644
+    content = dropin.content_string
+    assert "After=awg-quick@awg0.service" in content
+    assert "PartOf=awg-quick@awg0.service" in content
+
+
+def test_unit_ordered_after_awg_quick(host):
+    # systemctl show отдаёт смёрженные зависимости юнита — без daemon-reload
+    # drop-in не применился бы, и тест упал бы.
+    out = host.run("systemctl show dnsmasq -p After").stdout
+    assert "awg-quick@awg0.service" in out, out

@@ -28,10 +28,10 @@
 | Роль | Требования ТЗ | Назначение |
 |---|---|---|
 | `amneziawg` | AWG-01..06 | Установка bivlked, восстановление `awg0` из бэкапа, проверка применённого бэкапа (sha256) |
-| `awg_client` | CL-01..05 | Туннель `awg1` из входного конфига, порядок запуска после `awg1` |
+| `awg_client` | CL-01..05, RT-07 | Туннель `awg1` из входного конфига, порядок запуска после `awg1`, fail-closed клиентского трафика |
 | `warp` | WR-01..04 | Cloudflare WARP (нативный WG, wgcf 2.2.32), BGP-фид antifilter в отдельной таблице |
 | `telegram` | RT-TG-01..04 | Маршрутизация трафика Telegram через `awg1` (up/down подкоманды, drop-in ExecStartPost, timer 4h) |
-| `dnsmasq` | DNS-01..05 | Локальный резолвер на адресе `awg0` (drop-in `/etc/dnsmasq.d/awg-dns.conf`), воспроизведение существующего конфига |
+| `dnsmasq` | DNS-01..05 | Локальный резолвер на адресе `awg0` (drop-in `/etc/dnsmasq.d/awg-dns.conf`), воспроизведение существующего конфига, порядок запуска после `awg0` |
 | `healthcheck` | HC-*, NF-03/07 | Watchdog'и WARP/`awg1` + наблюдаемость BGP с машиночитаемым статусом (`STATUS=...` в journald) |
 | `awgram` | BOT-01..05 | Telegram-бот: upstream `install.sh` v0.13.4 (hardened), восстановление базы |
 
@@ -53,6 +53,18 @@ ln -s ~/secrets/ansible-vpn/awg-backup.tar.gz files/awg-backup.tar.gz
 ln -s ~/secrets/ansible-vpn/awg1.conf        files/awg1.conf
 ln -s ~/secrets/ansible-vpn/awgram.db        files/awgram.db   # опционально
 ```
+
+> **Миграция: имена интерфейсов в бэкапе.**
+> `awg0.conf` из бэкапа применяется verbatim (AWG-04/05). Если на старом сервере
+> NIC назывался иначе (например, `eth0`), а на новом — `ens3` (или иначе),
+> правила `PostUp`/`PostDown` с `-o eth0`, `-i eth0` или `dev eth0` станут
+> нерабочими (мёртвыми). Роль `amneziawg` после restore **предупреждает** об
+> этом (WARNING в логе ansible), но конфиг **не меняет** — это инвариант
+> verbatim-применения бэкапа. Влияние на каскад: при совпадении имён «мёртвое»
+> правило оживёт и даст fail-open (утечка трафика при падении awg1); при
+> несовпадении — fail-closed по случайности. Для гарантии fail-closed
+> используется RT-07 (явный DROP в FORWARD, роль `awg_client`). На удалённом
+> узле (удалённый узел) смена имени NIC ломает NAT каскада — см. TZ §7.
 
 ### 2. Vault-секреты
 
@@ -196,15 +208,15 @@ pre-commit run --all-files          # все ворота разом
 
 | # | Критерий | Покрытие |
 |---|---|---|
-| 1 | Чистая установка: `awg show` показывает `awg0` и `awg1`; сервисы активны | вручную на VPS |
+| 1 | Чистая установка: `awg show` показывает `awg0` и `awg1`; сервисы активны; выход через `awg1` работает (`curl --interface awg1 https://api.ipify.org` возвращает внешний IP удалённого узла) | вручную на VPS |
 | 2 | `restore` применил `server/awg0.conf` без изменений (sha256); клиент подключается | автоматически (`tests/test_restore_verification.py`) + вручную п.1 |
-| 3 | Норма маршрутизации: НЕ-РФ → `awg1` (зарубежный IP), РФ → WARP | вручную на VPS (`curl ifconfig.me`, `traceroute`) |
+| 3 | Норма маршрутизации: НЕ-РФ → `awg1` (зарубежный IP), РФ → WARP; fail-closed: остановка `awg-quick@awg1` → у клиента нет выхода; подъём `awg1` → выход восстановлен | вручную на VPS (`curl ifconfig.me`, `traceroute`; `systemctl stop/start awg-quick@awg1`) |
 | 4 | Сбой WARP → немедленный fallback РФ-трафика на `awg1`; возврат при восстановлении | molecule `healthcheck` (симуляция) + вручную |
 | 5 | Сбой AWG1 → watchdog с экспоненциальной задержкой, автоподъём | molecule `healthcheck` + вручную |
-| 6 | Перезагрузка entry-сервера: всё восстанавливается без ручного вмешательства | вручную (reboot) |
+| 6 | Перезагрузка entry-сервера: всё восстанавливается без ручного вмешательства; `ss -lunp | grep <awg0 IP>:53` показывает слушающий сокет dnsmasq | вручную (reboot) |
 | 7 | Идемпотентность: второй прогон → `changed=0` (кроме таймеров) | molecule (шаг idempotence) + вручную на VPS |
 | 8 | Telegram-маршруты через `awg1`, восстановление после рестарта туннеля, полная очистка при отключении | molecule `telegram` + `routing-telegram-off` + вручную |
-| 9 | dnsmasq: `dig @<awg0 IP>` отвечает, порт 53 только на `awg0`, запросы уходят через `awg1` | molecule `dnsmasq` (конфиг/сервис/сокет) + вручную (`dig`, `tcpdump -ni awg1 port 53`, `ss -lunp`) |
+| 9 | dnsmasq: `dig @<awg0 IP>` отвечает, порт 53 только на `awg0`, запросы уходят через `awg1` — **в том числе после перезагрузки** (порядок запуска dnsmasq после `awg-quick@awg0`) | molecule `dnsmasq` (конфиг/сервис/сокет/после ребута) + вручную (`dig`, `tcpdump -ni awg1 port 53`, `ss -lunp`) |
 | 10 | BGP: сессия `Established`, потеря сессии не роняет плейбук, `STATUS=degraded` | molecule `healthcheck` (шимы `birdc`) + вручную (`birdc show protocols`; `imported=0` и пустая `ip route show table 200` → проверить набор сетей в подписке) |
 
 ## Как воспроизвести проблемы

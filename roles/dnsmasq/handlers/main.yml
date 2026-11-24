@@ -1,4 +1,12 @@
 ---
+# ВАЖНО: handlers выполняются в порядке ОПРЕДЕЛЕНИЯ при flush_handlers.
+# daemon-reload обязан стоять раньше перезапуска: иначе сервис поднимется по
+# старой версии юнита без After=/PartOf= (инцидент entry-сервер 2026-11-24).
+
+- name: Systemd daemon-reload
+  ansible.builtin.systemd:
+    daemon_reload: true
+
 - name: Перезапустить dnsmasq
   ansible.builtin.systemd:
     name: "{{ dnsmasq_service }}"

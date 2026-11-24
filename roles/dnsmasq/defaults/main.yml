@@ -25,10 +25,22 @@ dnsmasq_conflict_directives: >-
   listen-address|interface|except-interface|bind-dynamic|bind-interfaces|port|dhcp-range|server|resolv-file|no-resolv|add-subnet|conf-file|conf-dir
 
 # --- Сеть ---
+# Клиентский интерфейс, на адресе которого слушает резолвер.
+dnsmasq_awg0_dev: awg0
 # Слушать только внутренний адрес awg0.
 # Значение берётся из централизованной переменной group_vars/all/main.yml (awg0_server_ip).
-# bind-dynamic: dnsmasq может стартовать раньше awg0 и обязан дождаться адреса.
+# ВНИМАНИЕ: bind-dynamic НЕ гарантирует, что dnsmasq дождётся появления адреса.
+# Инцидент entry-сервер 2026-11-24: dnsmasq стартовал раньше awg-quick@awg0 и вообще не
+# создал слушающий сокет :53 (процесс жив, сокета нет) — телефон с
+# CLIENT_DNS=10.13.1.1 не мог резолвить доменные MTProto-прокси. Порядок запуска
+# задаётся явно systemd drop-in'ом (After/PartOf), см. dnsmasq_awg0_unit.
 dnsmasq_listen_address: "{{ awg0_server_ip | default('10.13.1.1') }}"
+# Юнит, после которого dnsmasq обязан стартовать (адрес awg0 появляется только
+# при `awg-quick up`, причём адрес добавляется ДО `ip link set up`).
+dnsmasq_awg0_unit: "awg-quick@{{ dnsmasq_awg0_dev }}.service"
+# Drop-in порядка запуска: After= (загрузка) + PartOf= (рестарт вместе с awg0).
+dnsmasq_systemd_dropin_dir: "/etc/systemd/system/{{ dnsmasq_service }}.service.d"
+dnsmasq_systemd_dropin_file: "10-after-awg0.conf"
 # Апстримы опрашиваются через интерфейс awg1 (server=IP@iface), т.е. DNS
 # клиентов уходит в туннель, а не через WARP/напрямую.
 dnsmasq_upstream_servers:
@@ -43,4 +55,3 @@ dnsmasq_upstream_interface: "{{ awg_client_interface | default('awg1') }}"
 # --- Firewall ---
 # Открыть 53/udp+tcp только на awg0 (клиентский интерфейс).
 dnsmasq_ufw_enabled: true
-dnsmasq_awg0_dev: awg0
