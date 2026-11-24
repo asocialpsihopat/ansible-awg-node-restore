@@ -219,3 +219,58 @@
       awg show awg0 не содержит пиров (rc={{ amneziawg_show.rc }}) — интерфейс
       не поднят или пиры не восстановлены из бэкапа.
   when: not ansible_check_mode
+
+# --- Проверка имён интерфейсов в PostUp/PostDown (предупреждение) ---
+# restore применяет бэкап verbatim (AWG-04/05), поэтому имена интерфейсов из
+# конфига старого сервера могут не совпасть с NIC нового хоста. Пример с entry-сервер
+# 2026-11-24: в awg0.conf остался `-o eth0` (NAT в PostUp/PostDown), а NIC
+# называется ens3 — правило просто никогда не срабатывает. Конфиг НЕ правим
+# (инвариант verbatim), только предупреждаем: молчаливое расхождение имён
+# опасно тем, что при совпадении имени «мёртвое» правило оживёт и изменит
+# fail-closed поведение на fail-open.
+
+- name: Прочитать PostUp/PostDown восстановленного awg0.conf
+  ansible.builtin.slurp:
+    src: "{{ amneziawg_conf_path }}"
+  register: amneziawg_conf_slurp
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Извлечь имена интерфейсов из PostUp/PostDown
+  ansible.builtin.set_fact:
+    amneziawg_conf_ifaces: >-
+      {{ (amneziawg_conf_slurp.content | b64decode
+          | regex_findall('(?m)^(?:PostUp|PostDown)\s*=.*$') | join(' ')
+          | regex_findall('(?:^|\s)(?:-o|-i|dev)\s+([A-Za-z0-9_.@-]+)')
+          | unique | reject('equalto', '%i') | list) }}
+  # no_log не нужен: факт содержит только имена интерфейсов, без ключей.
+  when: not ansible_check_mode
+
+- name: Проверить существование интерфейсов из PostUp/PostDown
+  ansible.builtin.stat:
+    path: "/sys/class/net/{{ item }}"
+  loop: "{{ amneziawg_conf_ifaces }}"
+  register: amneziawg_conf_ifaces_stat
+  when: not ansible_check_mode
+  # Проверка через sysfs: идиоматично, без command и без зависимости от
+  # собранных facts (в плейбуке gather_facts не задан явно).
+
+- name: Определить отсутствующие интерфейсы
+  ansible.builtin.set_fact:
+    amneziawg_conf_missing_ifaces: >-
+      {{ amneziawg_conf_ifaces_stat.results | default([])
+         | rejectattr('stat.exists', 'equalto', true)
+         | map(attribute='item') | list }}
+  when: not ansible_check_mode
+
+- name: "WARNING — PostUp/PostDown ссылаются на отсутствующие интерфейсы"
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: в {{ amneziawg_conf_path }} есть правила для несуществующих
+      интерфейсов: {{ amneziawg_conf_missing_ifaces | join(', ') }}. Такие
+      правила (NAT/forward/MSS) не сработают. Конфиг восстановлен verbatim
+      (AWG-04/05) и роль его не меняет — проверьте вручную. На entry-сервер это
+      наследие бэкапа: `-o eth0` при NIC `ens3`.
+  when:
+    - not ansible_check_mode
+    - amneziawg_conf_missing_ifaces | length > 0
