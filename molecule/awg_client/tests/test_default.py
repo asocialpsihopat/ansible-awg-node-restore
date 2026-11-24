@@ -64,3 +64,42 @@ def test_endpoint_ip_fact_resolved(host):
     # CL-05/RT-06: endpoint извлечён и разрешён для защиты от петли.
     result = host.run("grep -c '203.0.113.10' /etc/amnezia/amneziawg/awg1.conf")
     assert result.rc == 0
+
+
+# RT-07: fail-closed для клиентского трафика.
+# Проверяем: скрипт/юнит на месте, юнит enabled, DROP правило в FORWARD.
+
+
+def test_failclosed_script_installed(host):
+    script = host.file("/usr/local/sbin/awg-failclosed.sh")
+    assert script.exists
+    assert script.user == "root"
+    assert script.mode == 0o755
+    # Скрипт не должен содержать MASQUERADE на WAN (fail-open запрещён).
+    # Проверяем именно iptables-команду, а не слово в комментариях.
+    content = script.content_string
+    # Не должно быть iptables ... -j MASQUERADE (команда, а не комментарий)
+    import re
+    masq_cmd = re.search(r'^iptables.*-j\s+MASQUERADE', content, re.M)
+    assert masq_cmd is None, f"Найдена MASQUERADE-команда: {masq_cmd.group(0)}"
+
+
+def test_failclosed_unit_enabled(host):
+    unit = host.service("awg-failclosed")
+    assert unit.is_enabled
+    # RemainAfterExit=yes — unit активен после oneshot.
+    assert unit.is_running
+
+
+def test_failclosed_drop_rule_exists(host):
+    # WAN определяется из default route; в молекуле это eth0 (docker bridge).
+    # Проверяем наличие DROP правила для iif awg0.
+    result = host.run("iptables -C FORWARD -i awg0 -o eth0 -j DROP")
+    assert result.rc == 0, f"DROP iif awg0 -o eth0 не найден: {result.stderr}"
+
+
+def test_failclosed_script_idempotent(host):
+    # Повторный запуск скрипта не должен менять состояние (changed=unchanged).
+    result = host.run("/usr/local/sbin/awg-failclosed.sh")
+    assert result.rc == 0
+    assert "unchanged" in result.stdout

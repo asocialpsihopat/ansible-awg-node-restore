@@ -131,3 +131,45 @@
     name: "{{ awg_client_service }}"
     enabled: true
     state: started
+
+# --- RT-07: fail-closed для клиентского трафика ---
+# Явный DROP iif awg0 -o <WAN> — трафик клиентов не уходит напрямую в WAN
+# при падении awg1. WAN определяется из default route (устойчиво к имени
+# интерфейса: ens3/eth0/...). MASQUERADE на WAN НЕ добавляется (fail-open).
+# Скрипт идемпотентен (проверка -C перед -I), юнит oneshot + RemainAfterExit
+# стоит Before=awg-quick@awg0.service — правило вставляется до старта awg0.
+
+- name: Развернуть скрипт fail-closed
+  ansible.builtin.template:
+    src: awg-failclosed.sh.j2
+    dest: "{{ awg_client_failclosed_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Выполнить fail-closed
+  when:
+    - awg_client_failclosed_enabled | bool
+    - not ansible_check_mode
+
+- name: Развернуть systemd-юнит fail-closed
+  ansible.builtin.template:
+    src: awg-failclosed.service.j2
+    dest: "{{ awg_client_failclosed_unit_dir }}/{{ awg_client_failclosed_unit }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Systemd daemon-reload
+    - Выполнить fail-closed
+  when:
+    - awg_client_failclosed_enabled | bool
+    - not ansible_check_mode
+
+- name: Включить и запустить fail-closed юнит
+  ansible.builtin.systemd:
+    name: "{{ awg_client_failclosed_unit }}"
+    enabled: true
+    state: started
+  when:
+    - awg_client_failclosed_enabled | bool
+    - not ansible_check_mode

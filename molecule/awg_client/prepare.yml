@@ -36,6 +36,18 @@
         group: root
         mode: "0600"
 
+    - name: "Обновить кэш apt (Debian 13: iptables может требовать обновление кэша)"
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 600
+
+    - name: Установить iproute2 и iptables (для fail-closed RT-07)
+      ansible.builtin.package:
+        name:
+          - iproute2
+          - iptables
+        state: present
+
     - name: Systemd daemon-reload
       ansible.builtin.systemd:
         daemon_reload: true

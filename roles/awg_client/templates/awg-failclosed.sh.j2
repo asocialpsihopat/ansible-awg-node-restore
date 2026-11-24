@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# awg-failclosed.sh — fail-closed для клиентского трафика entry-сервера (RT-07).
+#
+# Запрещает трафику клиентов (iif awg0) уходить напрямую в WAN при падении
+# awg1: вместо утечки мимо туннеля такой трафик отбрасывается.
+#
+# Идемпотентность RT-05: перед вставкой проверяем наличие правила (-C).
+# WAN определяется из default route, поэтому имя интерфейса (ens3/eth0/...)
+# не хардкодится. MASQUERADE на WAN здесь НЕ добавляется — NAT на WAN сделал
+# бы трафик доставляемым в обход туннеля (fail-open).
+#
+# Контракт (для changed_when в Ansible): печатает "changed" при установке
+# правила и "unchanged", если правило уже есть; exit 1 — если WAN не найден.
+
+set -euo pipefail
+
+PROBE_IP="{{ awg_client_failclosed_probe }}"
+
+WAN="$(ip -4 route get "$PROBE_IP" \
+    | awk '{for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i + 1); exit }}')"
+
+if [ -z "$WAN" ]; then
+    echo "ERROR: не удалось определить WAN-интерфейс (ip route get $PROBE_IP)" >&2
+    exit 1
+fi
+
+if iptables -C FORWARD -i awg0 -o "$WAN" -j DROP 2>/dev/null; then
+    echo "unchanged: DROP iif awg0 -o $WAN уже установлен"
+else
+    iptables -I FORWARD 1 -i awg0 -o "$WAN" -j DROP
+    echo "changed: DROP iif awg0 -o $WAN установлен"
+fi

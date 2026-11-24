@@ -3,7 +3,7 @@
 # telegram ПЕРЕД awg_client: drop-in для awg-quick@awg1 (ExecStartPost)
 # должен быть создан ДО первого старта awg1, иначе маршруты Telegram
 # не применятся сразу после подъёма туннеля (RT-TG-04).
-# Базовый каскад маршрутизации (RT-01..RT-06) реализован через PostUp/PreDown
+# Базовый каскад маршрутизации (RT-01..RT-07) реализован через PostUp/PreDown
 # в awg1.conf и warp.conf (не через отдельный скрипт awg-routing.sh).
 - name: Развёртывание и миграция VPN-сервера
   hosts: entry

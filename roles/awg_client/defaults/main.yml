@@ -17,6 +17,19 @@ awg_client_ordered_service: awg-quick@awg0
 awg_client_dropin_dir: /etc/systemd/system/awg-quick@awg0.service.d
 awg_client_dropin_file: awg-client-order.conf
 
+# --- RT-07: fail-closed для клиентского трафика ---
+# Клиентский трафик (iif awg0) не должен уходить напрямую в WAN entry-сервера:
+# при падении awg1 он обязан отбрасываться, а не утекать мимо туннеля.
+# Реализация — явный DROP в FORWARD для `-i awg0 -o <WAN>`; WAN определяется
+# из default route в момент запуска (устойчиво к имени интерфейса: ens3/eth0).
+# MASQUERADE на WAN НЕ добавляется — это создало бы fail-open.
+awg_client_failclosed_enabled: true
+awg_client_failclosed_script: /usr/local/sbin/awg-failclosed.sh
+awg_client_failclosed_unit_dir: /etc/systemd/system
+awg_client_failclosed_unit: awg-failclosed.service
+# IP только для определения WAN через `ip route get` (трафик не отправляется).
+awg_client_failclosed_probe: 1.1.1.1
+
 # Клиентская сеть awg0 — для MASQUERADE в PostUp awg1.
 # Используется централизованная переменная awg0_network из group_vars/all/main.yml.
 # В шаблоне awg1.conf.j2 обращаемся к ней напрямую.

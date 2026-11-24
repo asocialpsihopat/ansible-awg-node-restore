@@ -1,7 +1,7 @@
 ---
 # Роль telegram — маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04).
 # Вариант C: up/down подкоманды, drop-in ExecStartPost для awg-quick@awg1, timer 4h.
-# Базовый каскад (RT-01..RT-06) перенесён в PostUp/PreDown awg1.conf и warp.conf.
+# Базовый каскад (RT-01..RT-07) перенесён в PostUp/PreDown awg1.conf и warp.conf.
 
 # --- Пользовательские (инвентарные) переменные ---
 # Объявлены в group_vars/all/main.yml (раздел Routing):

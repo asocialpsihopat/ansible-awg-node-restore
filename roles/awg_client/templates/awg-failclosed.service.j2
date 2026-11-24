@@ -1,0 +1,13 @@
+[Unit]
+Description=Fail-closed для клиентского трафика awg0 (RT-07)
+After=network-online.target
+Wants=network-online.target
+Before=awg-quick@awg0.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ awg_client_failclosed_script }}
+
+[Install]
+WantedBy=multi-user.target

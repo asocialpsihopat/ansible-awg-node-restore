@@ -15,7 +15,7 @@ Telegram-бот `awgram`. Предназначен для публикации
 
 Порядок ролей в `site.yml` (не менять без явной причины):
 `amneziawg` → `telegram` → `awg_client` → `warp` → `dnsmasq` → `healthcheck` → `awgram`.
-Отдельной роли `routing` нет: базовый каскад RT-01..RT-06 реализован через
+Отдельной роли `routing` нет: базовый каскад RT-01..RT-07 реализован через
 PostUp/PreDown в `awg1.conf` и `warp.conf`, маршруты Telegram — в роли `telegram`.
 
 ## Критические инварианты (нарушение = провал задачи)

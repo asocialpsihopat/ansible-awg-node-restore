@@ -1,9 +1,20 @@
 ---
+# ВАЖНО: handlers выполняются в порядке ОПРЕДЕЛЕНИЯ при flush_handlers.
+# daemon-reload обязан стоять раньше перезапуска: иначе сервис поднимётся по
+# старой версии юнита без drop-in (порядок юнит-ов и конфиг awg1).
+
+- name: Systemd daemon-reload
+  ansible.builtin.systemd:
+    daemon_reload: true
+
 - name: Перезапустить awg-quick@awg1
   ansible.builtin.systemd:
     name: "{{ awg_client_service }}"
     state: restarted
 
-- name: Systemd daemon-reload
-  ansible.builtin.systemd:
-    daemon_reload: true
+- name: Выполнить скрипт fail-closed (правило в FORWARD)
+  ansible.builtin.command:
+    cmd: "{{ awg_client_failclosed_script }}"
+  changed_when: "'changed' in awg_client_failclosed_run.stdout"
+  register: awg_client_failclosed_run
+  listen: "Выполнить fail-closed"
