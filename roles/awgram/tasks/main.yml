@@ -160,6 +160,16 @@
     - awgram_mode == "hardened"
     - item.stat.exists
 
+- name: Default ACL (r) на /root/awg для awgram — клиентские файлы наследуют (hardened)
+  ansible.posix.acl:
+    path: "{{ awgram_manage_script | dirname }}"
+    entity: "{{ awgram_system_user }}"
+    etype: user
+    permissions: r
+    state: present
+    default: true
+  when: awgram_mode == "hardened"
+
 # --- BOT-01: первичная установка upstream install.sh (пиннинг + hardened) ---
 
 - name: Проверить, установлен ли уже awgram (маркер upstream)

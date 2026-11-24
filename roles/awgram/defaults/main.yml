@@ -28,8 +28,11 @@ awgram_lang: ru
 awgram_mode: hardened
 # НЕ дефолтный каталог manage-скрипта: установщик выдаёт ACL на clients_dir,
 # а /root/awg содержит приватные ключи сервера.
+# ВАЖНО: manage_amneziawg.sh пишет клиентские конфиги в AWG_DIR (/root/awg),
+# а не в подкаталог clients. Поэтому awgram_clients_dir должен совпадать с
+# каталогом manage-скрипта, иначе бот не найдёт .conf/.png/.vpnuri файлы.
 awgram_manage_script: /root/awg/manage_amneziawg.sh
-awgram_clients_dir: /root/awg/clients
+awgram_clients_dir: /root/awg
 
 # --- Пути, которыми управляет upstream install.sh ---
 awgram_binary_path: /usr/local/bin/awgram

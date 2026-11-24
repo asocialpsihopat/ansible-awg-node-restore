@@ -48,7 +48,7 @@
           bot_token     = ""
           admin_ids     = [42]
           manage_script = "/root/awg/manage_amneziawg.sh"
-          clients_dir   = "/root/awg/clients"
+          clients_dir   = "/root/awg"
           sudo_prefix   = "sudo"
 
     - name: Файл токена (0600 root, как umask 077 в install.sh)
