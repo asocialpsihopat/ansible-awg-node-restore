@@ -27,6 +27,8 @@ awgram_admin_id: ""             # ADMIN_ID
 #   - warp_bird_router_id: ВНЕШНИЙ (публичный) IP вашего сервера
 #   - warp_bird_neighbor_ip: IP соседа BGP (по умолчанию 45.148.244.55)
 #   - warp_bird_password: пароль BGP-сессии (если выдан, иначе "")
+# ASN при регистрации — 64999, из набора сетей отметить только российский
+# сегмент; подробно — README, «Регистрация на antifilter.network».
 # НЕ используйте ansible_default_ipv4.address (это внутренний IP).
 warp_bird_router_id: ""   # Публичный IP сервера, из кабинета antifilter.network
 warp_bird_neighbor_ip: "" # IP соседа BGP, из кабинета antifilter.network

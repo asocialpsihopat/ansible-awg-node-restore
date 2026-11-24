@@ -59,11 +59,8 @@ warp_sysctl_path: /etc/sysctl.d/99-awg-cascade.conf
 # WARP-RU.md и переопределяемы в inventory. Пароль сессии (если выдан) —
 # в vault: warp_bird_password.
 #
-# Получение параметров: зарегистрируйтесь НА САЙТЕ https://antifilter.network/bgp
-# (captcha, нельзя автоматизировать) → добавьте свой сервер (публичный IP) →
-# кабинет выдаст router_id (ваш внешний IP), neighbor_ip (обычно 45.148.244.55)
-# и при необходимости password. Запишите их в group_vars/all/vault.yml
-# (структура см. в group_vars/all/vault.yml.example).
+# Регистрация на сайте и заполнение формы (IP, ASN 64999, только российский
+# сегмент сетей) — см. README, раздел «Регистрация на antifilter.network».
 warp_bird_feed_enabled: true
 warp_bird_conf_path: /etc/bird/bird.conf
 # router_id должен быть ВНЕШНИМ (публичным) IP сервера.
