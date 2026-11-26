@@ -1,5 +1,8 @@
 ---
 # Роль awgram — Telegram-бот управления awg0 (ТЗ 3.8, BOT-01..BOT-05).
+# Режим root: сервис работает от root, ACL не требуются.
+# manage_amneziawg.sh создаёт клиентские файлы в /root/awg с режимом 0600;
+# доступ от root работает без дополнительных прав.
 
 - name: Assert — секреты бота заданы в vault (BOT-02)
   ansible.builtin.assert:
@@ -13,45 +16,23 @@
       быть в group_vars/all/vault.yml (ansible-vault). BOT-02 запрещает
       запуск бота без них; плейбук падает, а не молчит.
 
-- name: Assert — путь manage-скрипта пригоден для hardened-режима
+- name: Assert — путь manage-скрипта абсолютный и без пробелов
   ansible.builtin.assert:
     that:
       - awgram_manage_script is match('^/')
       - "' ' not in awgram_manage_script"
     fail_msg: >-
-      awgram_manage_script должен быть абсолютным путём без пробелов:
-      установщик в hardened-режиме добавляет его в sudoers (пробел меняет
-      смысл правила).
+      awgram_manage_script должен быть абсолютным путём без пробелов.
 
-# --- Пользователь и каталог данных (нужны до восстановления базы) ---
-# NB (acceptance, BOT-04): пользователь/группа awgram создаются ДО вызова
-# upstream install.sh, потому что восстановление базы (copy с owner=awgram)
-# требует существующего владельца. Штатный install.sh в hardened-режиме
-# идемпотентен к уже существующему пользователю (не падает); это проверяется
-# acceptance-пунктом на реальном хосте (files/README.md, раздел acceptance).
-
-- name: Создать системную группу awgram
-  ansible.builtin.group:
-    name: "{{ awgram_system_group }}"
-    state: present
-    system: true
-
-- name: Создать системного пользователя awgram
-  ansible.builtin.user:
-    name: "{{ awgram_system_user }}"
-    group: "{{ awgram_system_group }}"
-    shell: /usr/sbin/nologin
-    home: "{{ awgram_data_dir }}"
-    create_home: false
-    system: true
-    state: present
+# --- Каталог данных (нужен до восстановления базы) ---
+# В root-режиме каталог принадлежит root, install.sh создаёт его при необходимости.
 
 - name: Создать каталог данных awgram (0750)
   ansible.builtin.file:
     path: "{{ awgram_data_dir }}"
     state: directory
-    owner: "{{ awgram_system_user }}"
-    group: "{{ awgram_system_group }}"
+    owner: root
+    group: root
     mode: "0750"
 
 # --- BOT-04: восстановление базы ДО первого запуска ---
@@ -69,108 +50,15 @@
   ansible.builtin.copy:
     src: "{{ awgram_db_src }}"
     dest: "{{ awgram_db_dest }}"
-    owner: "{{ awgram_system_user }}"
-    group: "{{ awgram_system_group }}"
+    owner: root
+    group: root
     mode: "{{ awgram_db_mode }}"
     force: false
   # force: false — база восстанавливается только ДО первого запуска: поверх
   # живой базы копировать нельзя (потеряются данные бота).
   when: awgram_db_src_stat.stat.exists
 
-# --- ACL для доступа awgram к manage-скрипту и конфигам (hardened) ---
-# Сервис работает от пользователя awgram (User=awgram), а manage-скрипт и
-# конфиги лежат в /root/awg (0700 root, приватные ключи) и
-# /etc/amnezia/amneziawg. Upstream install.sh ставит ACL только на clients_dir,
-# поэтому остальное — здесь, идемпотентно, на КАЖДОМ прогоне. ВАЖНО: до вызова
-# install.sh — установщик в конце сам стартует сервис (User=awgram), которому
-# доступ нужен уже в этот момент; иначе сервис падает («manage_script не
-# найден»), install.sh возвращает ненулевой код, и плейбук останавливается до
-# этих задач.
-
-- name: Установить пакет acl (setfacl/getfacl, hardened)
-  ansible.builtin.package:
-    name: acl
-    state: present
-  when: awgram_mode == "hardened"
-
-- name: Проверить наличие manage-скрипта (объект ACL)
-  ansible.builtin.stat:
-    path: "{{ awgram_manage_script }}"
-  register: awgram_manage_script_stat
-
-- name: Проверить наличие конфигов AmneziaWG (объекты ACL)
-  ansible.builtin.stat:
-    path: "{{ item }}"
-  loop:
-    - /etc/amnezia/amneziawg/awg0.conf
-    - /root/awg/awg_common.sh
-    - /root/awg/awgsetup_cfg.init
-    - /root/awg/manage_amneziawg.log
-  register: awgram_awg_files_stat
-
-- name: Перечислить существующие каталоги-предки (проход к manage-скрипту и awg0.conf)
-  ansible.builtin.shell: |
-    walk() {
-      local p="$1"
-      while [ "$p" != "/" ]; do
-        [ -d "$p" ] && echo "$p"
-        p=$(dirname "$p")
-      done
-    }
-    walk "{{ awgram_manage_script | dirname }}"
-    walk "/etc/amnezia/amneziawg"
-  register: awgram_acl_parent_dirs
-  changed_when: false
-  when: awgram_mode == "hardened"
-
-- name: ACL (rx) на manage-скрипт для awgram (hardened)
-  ansible.posix.acl:
-    path: "{{ awgram_manage_script }}"
-    entity: "{{ awgram_system_user }}"
-    etype: user
-    permissions: rx
-    state: present
-  when:
-    - awgram_mode == "hardened"
-    - awgram_manage_script_stat.stat.exists
-
-- name: ACL (x — проход) на каталоги-предки для awgram (hardened)
-  ansible.posix.acl:
-    path: "{{ item }}"
-    entity: "{{ awgram_system_user }}"
-    etype: user
-    permissions: x
-    state: present
-  loop: "{{ awgram_acl_parent_dirs.stdout_lines | default([]) }}"
-  loop_control:
-    label: "{{ item }}"
-  when: awgram_mode == "hardened"
-
-- name: ACL (r) на конфиги AmneziaWG для awgram (hardened)
-  ansible.posix.acl:
-    path: "{{ item.item }}"
-    entity: "{{ awgram_system_user }}"
-    etype: user
-    permissions: r
-    state: present
-  loop: "{{ awgram_awg_files_stat.results }}"
-  loop_control:
-    label: "{{ item.item }}"
-  when:
-    - awgram_mode == "hardened"
-    - item.stat.exists
-
-- name: Default ACL (r) на /root/awg для awgram — клиентские файлы наследуют (hardened)
-  ansible.posix.acl:
-    path: "{{ awgram_manage_script | dirname }}"
-    entity: "{{ awgram_system_user }}"
-    etype: user
-    permissions: r
-    state: present
-    default: true
-  when: awgram_mode == "hardened"
-
-# --- BOT-01: первичная установка upstream install.sh (пиннинг + hardened) ---
+# --- BOT-01: первичная установка upstream install.sh (пиннинг + root) ---
 
 - name: Проверить, установлен ли уже awgram (маркер upstream)
   ansible.builtin.stat:
@@ -192,7 +80,7 @@
         mode: "0700"
         timeout: 120
 
-    - name: "Установить awgram (пиннированная версия, hardened)"
+    - name: "Установить awgram (пиннированная версия, root)"
       ansible.builtin.command:
         argv:
           - "{{ awgram_installer_path }}"
@@ -200,7 +88,7 @@
           - --lang
           - "{{ awgram_lang }}"
           - --mode
-          - "{{ awgram_mode }}"
+          - "root"
           - --version
           - "{{ awgram_version }}"
           - --admins
@@ -216,7 +104,7 @@
         AWGRAM_TOKEN: "{{ awgram_telegram_bot_token }}"
       no_log: true
       # Обоснование command: install.sh — официальный установщик апстрима
-      # (скачивает бинарник с sha256, генерирует config/env, sudoers, unit);
+      # (скачивает бинарник с sha256, генерирует config/env, unit);
       # идиоматичного модуля нет. `creates` + stat выше дают идемпотентность.
 
     - name: Удалить скачанный установщик после успешной установки
@@ -267,7 +155,7 @@
           {{ awgram_config_file }}, {{ awgram_env_file }}). Смотрите
           вывод install.sh и journalctl -u awgram.
 
-    # Секреты: env 0600 (владелец root), config 0640 root:awgram.
+    # Секреты: env 0600 (владелец root), config 0640 root:root (root-режим).
     - name: Проверить права env и config (BOT-02)
       ansible.builtin.stat:
         path: "{{ item.path }}"
@@ -291,7 +179,7 @@
       loop_control:
         label: "{{ item.item.path }}"
 
-# --- BOT-03: сервис (awg1 не требуется) ---
+# --- BOT-03: сервис (root-режим, awg1 не требуется) ---
 
 - name: Включить и запустить awgram (BOT-03)
   ansible.builtin.systemd:

@@ -1,6 +1,6 @@
 """Testinfra-проверки роли awgram (DoD A.6, TST-03).
 
-Роль — первичная установка upstream install.sh (v0.13.4, hardened).
+Роль — первичная установка upstream install.sh (v0.13.4, root).
 В Molecule установка предзасеяна (setup.conf + фикстуры), поэтому
 проверяются: no-op при повторном прогоне, права секретов upstream,
 восстановление базы и отсутствие самодельного /etc/awgram.env.
@@ -23,7 +23,7 @@ def test_upstream_setup_conf_present(host):
     conf = host.file("/etc/awgram/setup.conf")
     assert conf.exists
     content = conf.content_string
-    assert "MODE=hardened" in content
+    assert "MODE=root" in content
     assert "VERSION=v0.13.4" in content
 
 
@@ -37,11 +37,11 @@ def test_env_file_permissions_0600(host):
 
 
 def test_config_file_permissions_0640(host):
-    # upstream: config.toml 0640 root:awgram (читает сервисный пользователь).
+    # root-режим: config.toml 0640 root:root (нет отдельного пользователя).
     conf = host.file("/etc/awgram/config.toml")
     assert conf.exists
     assert conf.user == "root"
-    assert conf.group == "awgram"
+    assert conf.group == "root"
     assert conf.mode == 0o640
 
 
@@ -54,11 +54,11 @@ def test_service_unit_from_upstream(host):
     unit = host.file("/etc/systemd/system/awgram.service")
     # В Molecule установщик не запускался (setup.conf предзасеян), поэтому
     # unit может отсутствовать — это ожидаемо. Если он есть, проверяем
-    # контракт BOT-03: без зависимости от awg1.
+    # контракт BOT-03: без зависимости от awg1, без User=awgram.
     if unit.exists:
         content = unit.content_string
         assert "awg-quick@awg1" not in content
-        assert "User=awgram" in content
+        assert "User=awgram" not in content
 
 
 def test_service_enabled_and_active(host):
@@ -73,24 +73,13 @@ def test_db_restored_before_first_start(host):
     # BOT-04: files/awgram.db существовал — скопирован в data_dir.
     db = host.file("/var/lib/awgram/awgram.db")
     assert db.exists
-    assert db.user == "awgram"
+    assert db.user == "root"
     assert db.mode == 0o600
 
 
 def test_data_dir_owned_by_service_user(host):
+    # В root-режиме каталог данных принадлежит root.
     d = host.file("/var/lib/awgram")
-    assert d.user == "awgram"
-    assert d.group == "awgram"
+    assert d.user == "root"
+    assert d.group == "root"
     assert d.mode == 0o750
-
-
-def test_manage_script_reachable_by_service_user(host):
-    # Регрессия: ACL на manage-скрипт (rx) и его родительские каталоги
-    # /root, /root/awg (x — проход) должны быть выставлены ДО install.sh,
-    # иначе сервис (User=awgram) падает «manage_script не найден».
-    script = host.file("/root/awg/manage_amneziawg.sh")
-    assert script.exists
-    # NB: после ACL stat().st_mode в group-битах отражает ACL-mask, поэтому
-    # режим файла здесь не проверяем на конкретное значение (был бы 0750).
-    # awgram читает скрипт сквозь /root (0700 root) — значит ACL применён.
-    assert host.run("runuser -u awgram -- test -r /root/awg/manage_amneziawg.sh").rc == 0

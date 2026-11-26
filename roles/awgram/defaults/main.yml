@@ -7,6 +7,10 @@
 # Роль — ТОЛЬКО первичная установка: если /etc/awgram/setup.conf уже есть,
 # установщик не вызывается. Обновления выполняются вручную
 # (`awgram-setup update`), чтобы апстрим не менял конфигурацию неожиданно.
+#
+# Режим root: сервис работает от root, ACL не требуются.
+# manage_amneziawg.sh создаёт клиентские файлы в /root/awg с режимом 0600;
+# доступ от root работает без дополнительных прав.
 
 # --- BOT-01: пиннинг установщика ---
 # Версия, sha256 и репозиторий фиксируются (tests/test_pinning.py); latest
@@ -23,14 +27,9 @@ awgram_installer_path: /root/awgram-install.sh
 
 # --- Параметры установки ---
 awgram_lang: ru
-# hardened: сервис работает от пользователя awgram, управление awg0 — через
-# sudoers-правило установщика (root-режим не нужен).
-awgram_mode: hardened
-# НЕ дефолтный каталог manage-скрипта: установщик выдаёт ACL на clients_dir,
-# а /root/awg содержит приватные ключи сервера.
-# ВАЖНО: manage_amneziawg.sh пишет клиентские конфиги в AWG_DIR (/root/awg),
-# а не в подкаталог clients. Поэтому awgram_clients_dir должен совпадать с
-# каталогом manage-скрипта, иначе бот не найдёт .conf/.png/.vpnuri файлы.
+# root: сервис работает от root, ACL не требуются.
+awgram_mode: root
+# manage_amneziawg.sh пишет клиентские конфиги в AWG_DIR (/root/awg).
 awgram_manage_script: /root/awg/manage_amneziawg.sh
 awgram_clients_dir: /root/awg
 
@@ -44,8 +43,6 @@ awgram_service: awgram
 
 # --- Данные и база (BOT-04) ---
 awgram_data_dir: /var/lib/awgram
-awgram_system_user: awgram
-awgram_system_group: awgram
 awgram_db_src: "{{ playbook_dir }}/files/awgram.db"
 awgram_db_dest: "{{ awgram_data_dir }}/awgram.db"
 awgram_db_mode: "0600"

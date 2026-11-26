@@ -1,5 +1,5 @@
 ---
-# Подготовка контейнера: имитация уже установленного awgram.
+# Подготовка контейнера: имитация уже установленного awgram (root-режим).
 # Реальный install.sh требует сеть GitHub и валидный токен бота, поэтому
 # в Molecule заранее создаются артефакты upstream (setup.conf, config.toml,
 # env, бинарник). Роль при наличии setup.conf установщик не вызывает —
@@ -11,12 +11,6 @@
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 600
-
-    - name: "Создать системную группу awgram (фикстура для config.toml)"
-      ansible.builtin.group:
-        name: awgram
-        system: true
-        state: present
 
     - name: Каталог конфигурации upstream
       ansible.builtin.file:
@@ -32,24 +26,27 @@
         mode: "0644"
         content: |
           LANG=ru
-          MODE=hardened
+          MODE=root
           VERSION=v0.13.4
           CHANNEL=stable
           MANAGE_SCRIPT=/root/awg/manage_amneziawg.sh
-          CLIENTS_DIR=/root/awg/clients
+          CLIENTS_DIR=/root/awg
 
-    - name: Конфиг бота (0640 root:awgram, как у install.sh)
+    - name: Конфиг бота (0640 root:root, root-режим)
       ansible.builtin.copy:
         dest: /etc/awgram/config.toml
         owner: root
-        group: awgram
+        group: root
         mode: "0640"
         content: |
           bot_token     = ""
           admin_ids     = [42]
           manage_script = "/root/awg/manage_amneziawg.sh"
           clients_dir   = "/root/awg"
-          sudo_prefix   = "sudo"
+          sudo_prefix   = ""
+          op_timeout_secs = 60
+          state_file = "/etc/awgram/state.json"
+          db_path = "/var/lib/awgram/awgram.db"
 
     - name: Файл токена (0600 root, как umask 077 в install.sh)
       ansible.builtin.copy:
@@ -76,10 +73,7 @@
         group: root
         mode: "0700"
 
-    - name: Фикстурный manage-скрипт (объект ACL awgram)
-      # Реальный /root/awg/manage_amneziawg.sh создаёт роль amneziawg; здесь —
-      # фикстура 0700 root, чтобы проверить, что роль выставила ACL и пользователь
-      # awgram может добраться до скрипта в /root (0700 root).
+    - name: Фикстурный manage-скрипт
       ansible.builtin.copy:
         dest: /root/awg/manage_amneziawg.sh
         owner: root
