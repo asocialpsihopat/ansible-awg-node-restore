@@ -5,9 +5,9 @@
     state: restarted
 
 - name: Перезапустить BIRD
-  # restart, а не enable --now: запущенный демон не подхватывает новый конфиг.
   ansible.builtin.systemd:
     name: "{{ warp_bird_service }}"
+    enabled: true
     state: restarted
 
 - name: Применить sysctl каскада

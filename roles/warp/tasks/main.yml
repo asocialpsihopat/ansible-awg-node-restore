@@ -205,16 +205,20 @@
   # Обоснование: bird -p — единственный способ проверить синтаксис BIRD.
   when: warp_bird_feed_enabled | bool
 
-- name: Включить и перезапустить BIRD (подхватить новый конфиг)
+- name: Включить и запустить BIRD (если остановлен)
   ansible.builtin.systemd:
     name: "{{ warp_bird_service }}"
     enabled: true
-    state: restarted
+    state: started
   when: warp_bird_feed_enabled | bool
-  # Обоснование: WARP-RU.md (шаг 4) явно делает "systemctl restart bird"
-  # после enable. state: restarted гарантирует загрузку нового конфига
-  # ДО проверки BGP-сессии ниже. Handler "Перезапустить BIRD" также
-  # сработает в конце плейбука — повторный restart безвреден.
+  # state: started — запускает если остановлен, не перезапускает если запущен.
+  # Если конфиг изменился, handler "Перезапустить BIRD" сработает через
+  # flush_handlers ниже ДО проверки BGP-сессии.
+
+- name: Применить handler'ы (перезапуск BIRD, если конфиг изменился)
+  ansible.builtin.meta: flush_handlers
+  when: warp_bird_feed_enabled | bool
+  # Гарантирует загрузку нового конфига ДО проверки BGP-сессии.
 
 - name: Проверить Established BGP-сессии (наблюдаемость WR-02)
   when: warp_bird_feed_enabled | bool
