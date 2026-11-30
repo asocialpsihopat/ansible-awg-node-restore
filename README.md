@@ -187,6 +187,7 @@ molecule test -s healthcheck        # WARP/awg1/BGP-наблюдаемость (
 molecule test -s awgram
 ```
 
+```bash
 pytest tests/                       # юнит-тесты (пиннинг, проверка restore, секреты, провижининг)
 ansible-lint site.yml roles/        # профиль production
 yamllint .
@@ -250,7 +251,7 @@ pre-commit run --all-files          # все ворота разом
 - big-pickle (<1%)
 
 Суммарно на разработку ушло ≈ 38 млн токенов (вход + выход); с учётом
-кэш-чтений — ≈ 0.5 млрд.
+кэш-чтений — ≈ 510 млн.
 
 Помимо непосредственной разработки, те же LLM применялись для планирования,
 повторного аудита кодовой базы на соответствие ТЗ, анализа ролей и подготовки
@@ -258,3 +259,5 @@ pre-commit run --all-files          # все ворота разом
 труде распределение было иным: deepseek-v4.1-flash-free (~30%),
 nvidia/nemotron-3-ultra-550b-a55b (~24%), deepseek-v4-pro-0813 (~23%),
 baidu/ernie-5.5-flash-preview (~15%), deepseek-v4.1-flash (~8%).
+
+Дата актуализации подсчёта: 1 декабря 2026 г.
