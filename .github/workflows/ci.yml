@@ -6,6 +6,10 @@ name: CI
 # и читает .github/workflows/ — один файл обслуживает оба хостинга.
 # molecule-джоб управляется флагом: на собственном runner Forgejo он по
 # умолчанию выключен (нагрузка на VPS), на GitHub runner'ах включается.
+# Флаг читается через контекст vars (а не env): контекст env недоступен
+# в job-level if на GitHub — это ошибка парсинга workflow ("Unrecognized
+# named-value: 'env'"). vars поддерживается и GitHub, и Forgejo Actions.
+# Чтобы выключить molecule — задать переменную репозитория CI_SKIP_MOLECULE=true.
 #
 # Actions запинены по SHA (не по тегу) — защита от подмены upstream-релиза.
 
@@ -19,10 +23,6 @@ on:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  # Выключить molecule в CI: true — только lint+secrets (для слабых runner'ов).
-  CI_SKIP_MOLECULE: "false"
 
 jobs:
   lint:
@@ -94,7 +94,7 @@ jobs:
     name: molecule (Docker, Debian 13)
     runs-on: ubuntu-latest
     needs: [lint]
-    if: env.CI_SKIP_MOLECULE != 'true'
+    if: vars.CI_SKIP_MOLECULE != 'true'
     timeout-minutes: 30
     strategy:
       fail-fast: false
