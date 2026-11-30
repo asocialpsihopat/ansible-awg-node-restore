@@ -1,6 +1,6 @@
 # CONTRIBUTING
 
-Правила разработки проекта `deploy-vpn`. Источник требований — `TZ-ansible-vpn.md`;
+Правила разработки проекта `ansible-awg-node-restore`. Источник требований — `TZ-ansible-vpn.md`;
 рабочая выжимка для агентов — `AGENTS.md`.
 
 ## Конфигурация агентов

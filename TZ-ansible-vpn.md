@@ -330,7 +330,7 @@ pytest-testinfra
 ## 9. Структура проекта (целевая)
 
 ```
-deploy-vpn/
+ansible-awg-node-restore/
 ├── ansible.cfg
 ├── inventory.ini.example
 ├── site.yml

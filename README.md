@@ -1,4 +1,4 @@
-# deploy-vpn
+# ansible-awg-node-restore
 
 [![CI](https://github.com/asocialpsihopat/ansible-awg-node-restore/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/asocialpsihopat/ansible-awg-node-restore/actions/workflows/ci.yml)
 [![yamllint](https://img.shields.io/badge/yamllint-passing-blue)](https://github.com/adrienverge/yamllint)
@@ -239,7 +239,8 @@ pre-commit run --all-files          # все ворота разом
 
 ## Разработка с помощью LLM
 
-Проект полностью создан в режиме Build OpenCode с помощью следующих LLM
+Разработка велась в OpenCode с переключением между режимами Plan и Build. В
+режиме Build, где вносились изменения в код, использовались следующие LLM
 (все — бесплатные варианты `:free`, фактическая стоимость ≈ 0):
 
 - nvidia/nemotron-3-ultra-550b-a55b (~55%)
