@@ -27,11 +27,16 @@
         state: present
       when: tools_check.rc != 0
 
-    - name: Создать dummy-интерфейсы awg1 и warp (имитация туннелей)
+    - name: Создать dummy-интерфейсы awg0 (клиенты), awg1 и warp (имитация туннелей)
+      # awg0 обязателен: правила каскада ссылаются на `iif awg0`. Без интерфейса
+      # ядро помечает их `[detached]`, и `rule_exists` в check-warp.sh не находит
+      # правило → ensure_rule повторяет `ip rule add` → "RTNETLINK: File exists".
+      # В продакшене awg0 существует всегда (серверный интерфейс AmneziaWG).
       ansible.builtin.command:
         cmd: ip link add {{ item }} type dummy
         creates: /sys/class/net/{{ item }}
       loop:
+        - awg0
         - awg1
         - warp
 
@@ -39,6 +44,7 @@
       ansible.builtin.command:
         cmd: ip link set {{ item }} up
       loop:
+        - awg0
         - awg1
         - warp
       # Обоснование: установка up идемпотентна, changed=True от ansible лжив.
