@@ -1,5 +1,11 @@
 # deploy-vpn
 
+[![CI](https://github.com/asocialpsihopat/ansible-awg-node-restore/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/asocialpsihopat/ansible-awg-node-restore/actions/workflows/ci.yml)
+[![yamllint](https://img.shields.io/badge/yamllint-passing-blue)](https://github.com/adrienverge/yamllint)
+[![ansible-lint](https://img.shields.io/badge/ansible--lint-passing-rose?logo=ansible&logoColor=white)](https://github.com/ansible/ansible-lint)
+[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white)](https://github.com/pre-commit/pre-commit)
+[![gitleaks](https://img.shields.io/badge/gitleaks-passing-blue)](https://github.com/gitleaks/gitleaks)
+
 Полностью автоматизированный, идемпотентный Ansible-проект: развёртывание и
 миграция VPN-сервера на **Debian 13 (trixie)**. Один плейбук `site.yml`
 поднимает:
@@ -229,3 +235,26 @@ pre-commit run --all-files          # все ворота разом
 4. Ошибку в коде — исправлять по протоколу root cause
    ([`CONTRIBUTING.md`](CONTRIBUTING.md)): воспроизвести минимально, прочитать
    логи, исправить причину, добавить регрессионный тест.
+
+## Разработка с помощью LLM
+
+Проект полностью создан в режиме Build OpenCode с помощью следующих LLM
+(все — бесплатные варианты `:free`, фактическая стоимость ≈ 0):
+
+- nvidia/nemotron-3-ultra-550b-a55b (~55%)
+- deepseek-v4.1-flash-free (~12%)
+- cohere/north-mini-code (~11%)
+- baidu/ernie-5.5-flash-preview (~9%)
+- glm-5.3-flash (~9%)
+- nvidia/nemotron-3.5-super-vl (~3%)
+- big-pickle (<1%)
+
+Суммарно на разработку ушло ≈ 38 млн токенов (вход + выход); с учётом
+кэш-чтений — ≈ 0.5 млрд.
+
+Помимо непосредственной разработки, те же LLM применялись для планирования,
+повторного аудита кодовой базы на соответствие ТЗ, анализа ролей и подготовки
+публикации репозитория — суммарно ещё ≈ 7.7 млн токенов. В этом вспомогательном
+труде распределение было иным: deepseek-v4.1-flash-free (~30%),
+nvidia/nemotron-3-ultra-550b-a55b (~24%), deepseek-v4-pro-0813 (~23%),
+baidu/ernie-5.5-flash-preview (~15%), deepseek-v4.1-flash (~8%).
