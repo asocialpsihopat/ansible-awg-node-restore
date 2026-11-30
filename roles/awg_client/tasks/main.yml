@@ -39,7 +39,7 @@
 
 - name: Извлечь endpoint IP из конфига awg1 (для защиты от петли RT-06)
   ansible.builtin.set_fact:
-    awg1_endpoint_ip: >-
+    awg_client_awg1_endpoint_ip: >-
       {{ awg_client_conf_content | regex_findall('^Endpoint\s*=\s*(\S+):', multiline=True) | first | default('', true) }}
   # Примечание: извлекается хост endpoint'а; RT-06 строит `ip rule to <ip>/32`
   # (маршрут через основного провайдера). Предполагается IP-эндпойнт —

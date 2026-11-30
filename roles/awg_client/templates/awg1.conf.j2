@@ -45,14 +45,14 @@
    fallback-правило watchdog'а (rf_pref), указывающее на ту же таблицу. #}
 {% set postup_block = [
 'PostUp = ip rule del iif awg0 lookup ' ~ base_table ~ ' priority ' ~ base_pref ~ ' 2>/dev/null || true; ip rule add iif awg0 lookup ' ~ base_table ~ ' priority ' ~ base_pref,
-'PostUp = ip rule del to ' ~ awg1_endpoint_ip ~ '/32 lookup main 2>/dev/null || true; ip rule add to ' ~ awg1_endpoint_ip ~ '/32 lookup main priority 10000',
+'PostUp = ip rule del to ' ~ awg_client_awg1_endpoint_ip ~ '/32 lookup main 2>/dev/null || true; ip rule add to ' ~ awg_client_awg1_endpoint_ip ~ '/32 lookup main priority 10000',
 'PostUp = ip route replace default dev %i table ' ~ base_table,
 'PostUp = iptables -t nat -C POSTROUTING -s ' ~ awg0_network ~ ' -o %i -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s ' ~ awg0_network ~ ' -o %i -j MASQUERADE',
 'PostUp = iptables -C FORWARD -i awg0 -o %i -j ACCEPT 2>/dev/null || iptables -I FORWARD -i awg0 -o %i -j ACCEPT',
 'PostUp = iptables -C FORWARD -i %i -o awg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I FORWARD -i %i -o awg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT',
 'PreDown = ip rule del iif awg0 lookup ' ~ base_table ~ ' priority ' ~ base_pref ~ ' 2>/dev/null || true',
 'PreDown = ip rule del iif awg0 lookup ' ~ base_table ~ ' priority ' ~ rf_pref ~ ' 2>/dev/null || true',
-'PreDown = ip rule del to ' ~ awg1_endpoint_ip ~ '/32 lookup main 2>/dev/null || true',
+'PreDown = ip rule del to ' ~ awg_client_awg1_endpoint_ip ~ '/32 lookup main 2>/dev/null || true',
 'PreDown = ip route flush table ' ~ base_table,
 'PreDown = iptables -t nat -D POSTROUTING -s ' ~ awg0_network ~ ' -o %i -j MASQUERADE 2>/dev/null || true',
 'PreDown = iptables -D FORWARD -i awg0 -o %i -j ACCEPT 2>/dev/null || true',
