@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Применяет политику маршрутизации медиа-трафика клиентов в дополнительный
+# туннель: отдельная таблица + правило + NAT + FORWARD. Идемпотентно.
+# Вызывается из PostUp конфига туннеля и из watchdog'а при восстановлении.
+set -u
+. /etc/default/media-egress
+
+# Правило политики: клиентский трафик смотрит в отдельную таблицу.
+# Таблица не содержит default, поэтому не попавшие в неё адреса проходят
+# к следующим правилам базового каскада (фолбек обеспечен самой структурой).
+"$MEDIA_IP_BIN" rule del from all iif "$MEDIA_CLIENT_IFACE" lookup "$MEDIA_TABLE" priority "$MEDIA_PRIORITY" 2>/dev/null || true
+"$MEDIA_IP_BIN" rule add from all iif "$MEDIA_CLIENT_IFACE" lookup "$MEDIA_TABLE" priority "$MEDIA_PRIORITY"
+
+# Маршруты ставим только если туннель реально пропускает трафик: иначе при
+# недоступной удалённой стороне трафик ушёл бы в мёртвый туннель до первого
+# тика watchdog'а.
+if "$MEDIA_PING_BIN" -c 1 -W "${MEDIA_PING_TIMEOUT:-3}" -I "$MEDIA_IFACE" "$MEDIA_PROBE_IP" >/dev/null 2>&1; then
+    awk -v i="$MEDIA_IFACE" -v t="$MEDIA_TABLE" \
+        '{print "route replace "$1" dev "i" table "t}' "$MEDIA_PREFIX_FILE" \
+        | "$MEDIA_IP_BIN" -batch - >/dev/null
+fi
+
+# NAT: источник — внутренний адрес туннеля (удалённая сторона принимает
+# трафик только с адреса, закреплённого за пиром).
+"$MEDIA_IPTABLES_BIN" -t nat -C POSTROUTING -s "$MEDIA_CLIENT_NET" -o "$MEDIA_IFACE" \
+    -j SNAT --to-source "$MEDIA_SOURCE_IP" 2>/dev/null \
+    || "$MEDIA_IPTABLES_BIN" -t nat -A POSTROUTING -s "$MEDIA_CLIENT_NET" -o "$MEDIA_IFACE" \
+    -j SNAT --to-source "$MEDIA_SOURCE_IP"
+
+# Обратный трафик из туннеля к клиентам.
+"$MEDIA_IPTABLES_BIN" -C FORWARD -i "$MEDIA_IFACE" -o "$MEDIA_CLIENT_IFACE" \
+    -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null \
+    || "$MEDIA_IPTABLES_BIN" -I FORWARD 1 -i "$MEDIA_IFACE" -o "$MEDIA_CLIENT_IFACE" \
+    -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT

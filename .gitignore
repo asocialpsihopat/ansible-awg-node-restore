@@ -12,6 +12,7 @@ group_vars/all/vault.yml
 group_vars/*/vault.yml
 files/awg-backup.tar.gz
 files/awg1.conf
+files/awg2.conf
 files/awgram.db
 files/*.tar.gz
 *.vault

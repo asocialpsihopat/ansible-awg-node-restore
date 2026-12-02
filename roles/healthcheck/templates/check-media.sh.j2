@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# check-media.sh — watchdog дополнительного туннеля медиа-трафика.
+#
+# Контракт (NF-03): exit 0 — туннель жив; exit 1 — проблема; строка
+# STATUS=ok|fail component=media ... в journald и файл с logrotate.
+#
+# Критерий живости: ping -c 1 -W <t> -I <туннель> <внутренний адрес удалённой
+# стороны>. При сбое: маршруты снимаются (фолбек в базовый каскад) и сервис
+# перезапускается с экспоненциальной задержкой. Попытки не прекращаются,
+# поэтому перезагрузка удалённой стороны переживается автоматически.
+set -u
+HC_ENV="${HC_ENV:-/etc/default/awg-health}"
+MEDIA_ENV="${MEDIA_ENV:-/etc/default/media-egress}"
+# shellcheck source=/etc/default/awg-health
+[ -r "$HC_ENV" ] && . "$HC_ENV"
+# shellcheck source=/etc/default/media-egress
+[ -r "$MEDIA_ENV" ] && . "$MEDIA_ENV"
+LOG_FILE="${LOG_FILE:-{{ healthcheck_media_log }}}"
+. "{{ healthcheck_lib_dir }}/common.sh"
+
+load_config
+[ "$(id -u)" -eq 0 ] || { hc_log fail media detail="требуется root"; exit 1; }
+
+probe_ok() {
+    "$MEDIA_PING_BIN" -c 1 -W "${MEDIA_PING_TIMEOUT:-3}" -I "$MEDIA_IFACE" "$MEDIA_PROBE_IP" >/dev/null 2>&1
+}
+
+routes_count() {
+    "$MEDIA_IP_BIN" route show table "$MEDIA_TABLE" 2>/dev/null | wc -l
+}
+
+backoff_delay_sec() {
+    # 1, 2, 4, ... с потолком MEDIA_BACKOFF_MAX_SEC.
+    local n="$1" delay="${MEDIA_BACKOFF_START_SEC:-1}" max="${MEDIA_BACKOFF_MAX_SEC:-300}" i
+    for (( i = 1; i < n; i++ )); do
+        [ "$delay" -ge "$max" ] && { delay="$max"; break; }
+        delay=$(( delay * 2 ))
+    done
+    [ "$delay" -gt "$max" ] && delay="$max"
+    echo "$delay"
+}
+
+on_fail() {
+    local fails last_ts now delay
+    # Фолбек: сначала уводим трафик из нерабочего туннеля в базовый каскад.
+    "$MEDIA_WITHDRAW_BIN" >/dev/null 2>&1 || true
+    fails=$(( $(hc_counter_read media-fails) + 1 ))
+    hc_counter_write media-fails "$fails"
+    now=$(date +%s)
+    last_ts=$( [ -r "$STATE_DIR/media-last-restart-ts" ] && cat "$STATE_DIR/media-last-restart-ts" || echo 0 )
+    delay=$(backoff_delay_sec "$fails")
+
+    if [ $(( now - last_ts )) -lt "$delay" ]; then
+        hc_log fail media detail=media-down fails="$fails" backoff="$delay" action=waiting
+        hc_prom_write media 0
+        exit 1
+    fi
+
+    hc_prom_write media 0
+    if "$SCTL_BIN" restart "$MEDIA_SERVICE" >/dev/null 2>&1; then
+        printf '%s\n' "$now" > "$STATE_DIR/media-last-restart-ts"
+        hc_log fail media detail=media-down fails="$fails" backoff="$delay" action=restarted
+    else
+        hc_log fail media detail=media-down fails="$fails" action=restart-failed
+    fi
+    exit 1
+}
+
+on_ok() {
+    local n
+    n=$(routes_count)
+    # Восстановление после сбоя/перезагрузки: маршруты возвращаем, когда
+    # туннель снова живой.
+    if [ "$n" -lt "${MEDIA_MIN_ROUTES:-100}" ]; then
+        "$MEDIA_APPLY_BIN" >/dev/null 2>&1 || true
+        n=$(routes_count)
+    fi
+    hc_counter_write media-fails 0
+    hc_prom_write media 1
+    hc_log ok media detail=media-alive routes="$n"
+    exit 0
+}
+
+if probe_ok; then on_ok; else on_fail; fi

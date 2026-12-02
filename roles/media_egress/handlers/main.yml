@@ -1,0 +1,12 @@
+---
+# Handler'ы роли media_egress.
+- name: Перечитать юниты systemd (media_egress)
+  ansible.builtin.systemd:
+    daemon_reload: true
+  listen: Перезапустить сервис media_egress
+
+- name: Перезапустить сервис дополнительного туннеля
+  ansible.builtin.systemd:
+    name: "{{ media_egress_service }}"
+    state: restarted
+  listen: Перезапустить сервис media_egress

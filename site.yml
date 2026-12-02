@@ -5,6 +5,8 @@
 # не применятся сразу после подъёма туннеля (RT-TG-04).
 # Базовый каскад маршрутизации (RT-01..RT-07) реализован через PostUp/PreDown
 # в awg1.conf и warp.conf (не через отдельный скрипт awg-routing.sh).
+# media_egress ПЕРЕД healthcheck: роль healthcheck разворачивает watchdog
+# этого туннеля и использует его параметры из /etc/default/media-egress.
 - name: Развёртывание и миграция VPN-сервера
   hosts: entry
   become: true
@@ -14,5 +16,6 @@
     - role: awg_client
     - role: warp
     - role: dnsmasq
+    - role: media_egress
     - role: healthcheck
     - role: awgram

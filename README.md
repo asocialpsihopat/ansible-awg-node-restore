@@ -23,6 +23,9 @@
   наблюдаемостью BGP;
 - **маршрутизацию трафика Telegram через `awg1`** (отключаемая опция) —
   доступность Telegram-бота на сервере с ограниченным доступом;
+- **дополнительный туннель для медиа-трафика** (отключаемая опция) —
+  отдельный выходной адрес для трафика клиентов к медиа-сервисам, с
+  автоматическим возвратом в базовый каскад при сбое;
 - **Telegram-бот `awgram`** — управление сервером из Telegram.
 
 Источник истины по требованиям — [`TZ-ansible-vpn.md`](TZ-ansible-vpn.md).
@@ -38,12 +41,14 @@
 | `warp` | WR-01..04 | Cloudflare WARP (нативный WG, wgcf 2.2.32), BGP-фид antifilter в отдельной таблице |
 | `telegram` | RT-TG-01..04 | Маршрутизация трафика Telegram через `awg1` (up/down подкоманды, drop-in ExecStartPost, timer 4h) |
 | `dnsmasq` | DNS-01..05 | Локальный резолвер на адресе `awg0` (drop-in `/etc/dnsmasq.d/awg-dns.conf`), воспроизведение существующего конфига, порядок запуска после `awg0` |
-| `healthcheck` | HC-*, NF-03/07 | Watchdog'и WARP/`awg1` + наблюдаемость BGP с машиночитаемым статусом (`STATUS=...` в journald) |
+| `media_egress` | — (опция) | Дополнительный туннель для медиа-трафика клиентов: отдельная таблица маршрутов, SNAT, правило политики; при сбое — фолбек в базовый каскад |
+| `healthcheck` | HC-*, NF-03/07 | Watchdog'и WARP/`awg1` (+ медиа-туннеля при включённой опции) и наблюдаемость BGP с машиночитаемым статусом (`STATUS=...` в journald) |
 | `awgram` | BOT-01..05 | Telegram-бот: upstream `install.sh` v0.13.4 (hardened), восстановление базы |
 
 Порядок ролей в `site.yml` не менять: `amneziawg → telegram → awg_client → warp →
-dnsmasq → healthcheck → awgram`.
-(`telegram` перед `awg_client` — drop-in для `awg-quick@awg1` должен быть создан до первого старта `awg1`).
+dnsmasq → media_egress → healthcheck → awgram`.
+(`telegram` перед `awg_client` — drop-in для `awg-quick@awg1` должен быть создан до первого старта `awg1`;
+`media_egress` перед `healthcheck` — watchdog использует параметры политики из `/etc/default/media-egress`.)
 
 ## Как развернуть
 
@@ -57,6 +62,7 @@ dnsmasq → healthcheck → awgram`.
 ```bash
 ln -s ~/secrets/ansible-vpn/awg-backup.tar.gz files/awg-backup.tar.gz
 ln -s ~/secrets/ansible-vpn/awg1.conf        files/awg1.conf
+ln -s ~/secrets/ansible-vpn/awg2.conf        files/awg2.conf   # при media_egress_enabled
 ln -s ~/secrets/ansible-vpn/awgram.db        files/awgram.db   # опционально
 ```
 
@@ -139,6 +145,10 @@ ansible-vault create --vault-password-file ~/secrets/ansible-vpn/vault-pass \
 `dnsmasq_add_subnet` (например, `46.8.100.195/24`; обязательная переменная,
 из endpoint не вычисляется).
 
+Для дополнительного медиа-туннеля (опция `media_egress_enabled`) в инвентаре
+задаётся `media_egress_probe_ip` — **внутренний** адрес удалённой стороны
+(критерий живости watchdog'а; публичный endpoint не подходит).
+
 ### 5. Запуск
 
 ```bash
@@ -160,11 +170,58 @@ ansible-playbook site.yml --vault-password-file ~/secrets/ansible-vpn/vault-pass
 - `dnsmasq_add_subnet` — подсеть для `add-subnet` (обязательна, задаётся
   вместе с адресом `awg1`);
 - `awg_telegram_route_enabled` — маршрутизация Telegram через `awg1`
-  (по умолчанию `true`; на сервере без ограничений отключить в inventory).
+  (по умолчанию `true`; на сервере без ограничений отключить в inventory);
+- `media_egress_enabled` — маршрутизация медиа-трафика клиентов через
+  дополнительный туннель (по умолчанию `false`); требует `files/awg2.conf` и
+  `media_egress_probe_ip` в инвентаре.
 
 Версии внешних установщиков пиннятся в `roles/*/defaults` (bivlked v6.3.5,
 wgcf 2.2.32, awgram v0.13.4) и проверяются `tests/test_pinning.py`;
 `releases/latest` не используется.
+
+### 6. Дополнительный туннель для медиа-трафика (опция)
+
+Опция `media_egress_enabled` (по умолчанию `false`) выделяет трафик клиентов
+`awg0` к заданному списку медиа-префиксов в отдельный туннель. Остальной
+трафик продолжает идти по базовому каскаду (WARP → `awg1`).
+
+Как это устроено:
+
+- конфиг `files/awg2.conf` трансформируется: удаляются `DNS` и прежние
+  `Table`, добавляется `Table = off` (туннель не перехватывает default route
+  сервера), добавляются `PostUp`/`PreDown` применения и снятия политики;
+- префиксы вендорятся в `roles/media_egress/files/prefixes.txt` — деплой не
+  зависит от внешней сети; обновление списка — осознанная правка и повторный
+  прогон;
+- трафик клиентов направляется правилом `iif awg0` в отдельную таблицу без
+  `default`; SNAT подменяет источник на внутренний адрес туннеля (удалённая
+  сторона принимает трафик только с адреса, закреплённого за пиром);
+- пустая таблица означает автоматический фолбек: адреса, которых в ней нет,
+  проходят к следующим правилам базового каскада;
+- `check-media.sh` (роль `healthcheck`) каждую минуту проверяет туннель
+  ping'ом внутреннего адреса удалённой стороны. При сбое маршруты снимаются
+  (немедленный фолбек в базовый каскад), сервис перезапускается с
+  экспоненциальной задержкой до 5 минут; попытки не прекращаются, поэтому
+  перезагрузка удалённой стороны переживается автоматически. При
+  восстановлении маршруты возвращаются автоматически;
+- `awg-quick@awg2` включается в автозапуск и упорядочен после серверного
+  интерфейса (`Wants`/`After` на `awg-quick@awg0`): правило `iif awg0`
+  требует существующего интерфейса.
+
+Что требуется на удалённой стороне (вне этого плейбука): пир с внутренним
+адресом из `awg2.conf` в `AllowedIPs`, включённый forwarding и NAT в интернет.
+Если трафик в туннеле есть, а ответа нет — проверьте, что живое состояние
+интерфейса удалённой стороны совпадает с её конфигом (после правки конфига
+без перезапуска сервер может молча дропать пакеты по cryptokey routing).
+
+Диагностика на entry-сервере:
+
+```bash
+systemctl status awg-quick@awg2 awg-watchdog-media.timer
+journalctl -u awg-watchdog-media -n 20 --no-pager
+ip rule show | grep 41; ip route show table 41 | head
+ip route get <медиа-IP> from <клиентский-IP> iif awg0
+```
 
 ## Как запустить тесты
 
@@ -183,6 +240,7 @@ molecule test -s warp
 molecule test -s telegram           # Telegram-маршрутизация (up/down, timer 4h)
 molecule test -s routing-telegram-off  # полная очистка при отключении опции
 molecule test -s dnsmasq
+molecule test -s media_egress        # опция медиа-туннеля: политика, фолбек, watchdog
 molecule test -s healthcheck        # WARP/awg1/BGP-наблюдаемость (20 проверок)
 molecule test -s awgram
 ```

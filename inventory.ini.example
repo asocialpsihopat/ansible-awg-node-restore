@@ -19,4 +19,11 @@
 # dnsmasq_add_subnet=46.8.100.195/24
 # Подсеть для add-subnet (EDNS Client Subnet), задаётся вместе с адресом awg1
 
+# media_egress_enabled=false
+# Опция: маршрутизировать медиа-трафик клиентов в дополнительный туннель
+# (требуется files/awg2.conf, см. files/README.md).
+# media_egress_probe_ip=10.99.0.1
+# ВНУТРЕННИЙ адрес удалённой стороны дополнительного туннеля (не публичный
+# endpoint) — критерий живости watchdog'а. Обязателен при включённой опции.
+
 # ansible_python_interpreter=/usr/bin/python3

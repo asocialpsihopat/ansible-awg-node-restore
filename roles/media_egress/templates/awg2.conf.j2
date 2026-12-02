@@ -1,0 +1,48 @@
+{# awg2.conf.j2 — трансформация исходного конфига дополнительного туннеля.
+# Логика (как в awg_client для основного туннеля):
+# 1. Парсим конфиг на секции [Interface] и [Peer].
+# 2. В [Interface] удаляем DNS, прежние PostUp/PreDown и любые строки Table,
+#    добавляем Table = off; все параметры обфускации сохраняем verbatim
+#    (Jc..I5, HeaderProtectionKey, ContentPaddingAddition, RandomTrailers
+#    и любые будущие).
+# 3. Добавляем PostUp/PreDown: применение и снятие политики маршрутизации.
+# 4. [Peer] оставляем без изменений.
+#}
+{% set ns = namespace(interface_lines=[], peer_lines=[], in_interface=true, in_peer=false) %}
+
+{% for line in media_egress_conf_content.split('\n') %}
+{%   if line.strip() == '[Interface]' %}
+{%     set ns.in_interface = true %}
+{%     set ns.in_peer = false %}
+{%     set ns.interface_lines = ns.interface_lines + [line] %}
+{%   elif line.strip() == '[Peer]' %}
+{%     set ns.in_interface = false %}
+{%     set ns.in_peer = true %}
+{%     set ns.peer_lines = ns.peer_lines + [line] %}
+{%   elif ns.in_interface %}
+{%     if not (line.strip().startswith('DNS =')
+               or line.strip().startswith('PostUp')
+               or line.strip().startswith('PreDown')
+               or line.strip().startswith('Table')) %}
+{%       set ns.interface_lines = ns.interface_lines + [line] %}
+{%     endif %}
+{%   elif ns.in_peer %}
+{%     set ns.peer_lines = ns.peer_lines + [line] %}
+{%   else %}
+{%     set ns.interface_lines = ns.interface_lines + [line] %}
+{%   endif %}
+{% endfor %}
+
+{% set ns.interface_lines = ns.interface_lines + ['Table = off'] %}
+{% set ns.interface_lines = ns.interface_lines + [
+'PostUp = ' ~ media_egress_apply_script,
+'PreDown = ' ~ media_egress_withdraw_script
+] %}
+
+{% for line in ns.interface_lines %}
+{{ line }}
+{% endfor %}
+
+{% for line in ns.peer_lines %}
+{{ line }}
+{% endfor %}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Периодический запуск watchdog'а дополнительного туннеля (каждые {{ (healthcheck_media_interval_sec | int / 60) | round(1) }} мин)
+
+[Timer]
+OnBootSec={{ (healthcheck_media_interval_sec | int / 2) | int }}s
+OnUnitActiveSec={{ healthcheck_media_interval_sec }}s
+RandomizedDelaySec={{ healthcheck_media_random_delay_sec }}s
+AccuracySec=10s
+Unit=awg-watchdog-media.service
+
+[Install]
+WantedBy=timers.target

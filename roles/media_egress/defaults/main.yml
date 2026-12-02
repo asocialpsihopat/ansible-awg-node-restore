@@ -1,0 +1,56 @@
+---
+# Роль media_egress — маршрутизация трафика клиентов к медиа-сервисам через
+# дополнительный туннель (опция media_egress_enabled, по умолчанию выключена).
+#
+# Зачем: набор и доступность рекламных вставок у медиа-сервисов зависит от
+# выходного IP/ASN. Дополнительный туннель даёт отдельный выходной адрес для
+# медиа-трафика, не меняя базовый каскад для остального трафика.
+#
+# Отказоустойчивость: маршруты в отдельной таблице; при неработоспособности
+# туннеля watchdog снимает их — трафик автоматически возвращается в базовый
+# каскад (фолбек на основной туннель). См. роль healthcheck.
+
+# --- Пользовательские (инвентарные) переменные ---
+# media_egress_enabled, media_egress_interface, media_egress_table,
+# media_egress_rule_priority, media_egress_watchdog_interval_sec и лимиты
+# backoff объявлены в group_vars/all/main.yml (раздел Routing).
+# media_egress_probe_ip — деплой-специфично, задаётся в inventory
+# (как awg1_internal_ip) и проверяется assert'ом.
+
+# --- Конфиг туннеля ---
+# Источник: симлинк files/awg2.conf → ~/secrets/ansible-vpn/awg2.conf
+# (секрет вне репозитория; .gitignore + tests/test_secrets.py).
+# При деплое конфиг трансформируется: удаляется DNS, добавляется Table = off,
+# добавляются PostUp/PreDown; все параметры обфускации сохраняются verbatim.
+media_egress_conf_src: "{{ playbook_dir }}/files/awg2.conf"
+media_egress_conf_dir: /etc/amnezia/amneziawg
+media_egress_conf_dest: /etc/amnezia/amneziawg/awg2.conf
+media_egress_conf_mode: "0600"
+
+# Интерфейс, сервис и клиентская сеть.
+media_egress_service: "awg-quick@{{ media_egress_interface }}"
+media_egress_client_interface: awg0
+media_egress_client_network: "{{ awg0_network }}"
+
+# --- Список медиа-префиксов ---
+# Вендорится в роли (files/prefixes.txt), чтобы деплой не зависел от внешней
+# сети. Обновление списка — осознанная правка + повторный прогон.
+media_egress_prefix_dir: /etc/awg-media-egress
+media_egress_prefix_file: "{{ media_egress_prefix_dir }}/prefixes.txt"
+media_egress_prefixes_src: prefixes.txt
+
+# --- Скрипты политики ---
+# Вызываются из PostUp/PreDown конфига туннеля и из watchdog'а.
+media_egress_apply_script: /usr/local/sbin/media-egress-apply.sh
+media_egress_withdraw_script: /usr/local/sbin/media-egress-withdraw.sh
+
+# --- Критерий живости ---
+# Внутренний адрес удалённой стороны туннеля (не публичный endpoint).
+# Задаётся в инвентаре; пустое значение — ошибка (assert).
+media_egress_probe_ip: ""
+media_egress_probe_timeout_sec: 3
+
+# Бинари — в конфиг ради тестируемости (Molecule подменяет shim'ами).
+media_egress_ip_bin: /usr/sbin/ip
+media_egress_iptables_bin: /usr/sbin/iptables
+media_egress_ping_bin: /bin/ping

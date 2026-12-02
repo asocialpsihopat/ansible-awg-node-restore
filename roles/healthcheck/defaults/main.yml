@@ -43,3 +43,13 @@ healthcheck_bgp_log: "{{ awg_health_log_dir }}/awg-watchdog-bgp.log"
 # В production остаются системными бинарями.
 healthcheck_ping_bin: /bin/ping
 healthcheck_systemctl_bin: /usr/bin/systemctl
+
+# --- Дополнительный туннель медиа-трафика (опция media_egress_enabled) ---
+# Скрипт, юнит и таймер watchdog'а разворачиваются только при включённой
+# опции. Параметры политики (интерфейс, таблица, префиксы) роль media_egress
+# пишет в /etc/default/media-egress; здесь — только обвязка наблюдаемости.
+healthcheck_media_enabled: "{{ media_egress_enabled | default(false) | bool }}"
+healthcheck_media_interval_sec: "{{ media_egress_watchdog_interval_sec | default(60) }}"
+healthcheck_media_random_delay_sec: "{{ media_egress_watchdog_random_delay_sec | default(10) }}"
+healthcheck_media_script: "{{ healthcheck_bin_dir }}/check-media.sh"
+healthcheck_media_log: "{{ awg_health_log_dir }}/{{ media_watchdog_log | default('awg-watchdog-media.log') }}"

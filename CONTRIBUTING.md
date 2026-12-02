@@ -35,6 +35,7 @@ gitleaks в `.pre-commit-config.yaml` — обоснование в коммен
 | `group_vars/all/vault.yml` | Токен бота, admin ID | вне репо, `~/secrets/ansible-vpn/` → симлинк | ansible-vault, `.gitignore` |
 | `files/awg-backup.tar.gz` | Бэкап awg0: клиентские ключи, параметры обфускации | `~/secrets/ansible-vpn/awg-backup.tar.gz` → симлинк | `.gitignore`, права `0600` |
 | `files/awg1.conf` | Приватный ключ awg1 | `~/secrets/ansible-vpn/awg1.conf` → симлинк | `.gitignore`, права `0600` |
+| `files/awg2.conf` | Приватный ключ дополнительного (медиа) туннеля, PSK | `~/secrets/ansible-vpn/awg2.conf` → симлинк | `.gitignore`, права `0600` |
 | `files/awgram.db` | База бота | `~/secrets/ansible-vpn/awgram.db` → симлинк | `.gitignore` |
 | `vault-pass*` | Пароль ansible-vault | вне репо, вне симлинков | `.gitignore` |
 | `inventory.local.ini` | Реальный адрес/пользователь VPS, `awg1_internal_ip`, `dnsmasq_add_subnet` | локально | `.gitignore` |

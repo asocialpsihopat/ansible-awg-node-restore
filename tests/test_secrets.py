@@ -21,6 +21,7 @@ MUST_BE_IGNORED: tuple[str, ...] = (
     "group_vars/all/vault.yml",
     "files/awg-backup.tar.gz",
     "files/awg1.conf",
+    "files/awg2.conf",
     "files/awgram.db",
     "vault-pass.txt",
     "inventory.local.ini",

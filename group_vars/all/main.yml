@@ -48,6 +48,7 @@ awg_health_prom_file: status.prom
 awg_health_log_dir: /var/log
 warp_watchdog_log: awg-watchdog-warp.log
 awg1_watchdog_log: awg-watchdog-awg1.log
+media_watchdog_log: awg-watchdog-media.log
 awg_health_logrotate_days: 14
 
 # --- Каскад маршрутизации (раздел 3.4 ТЗ) ---
@@ -59,6 +60,24 @@ routing_rf_table: 200        # BIRD РФ-префиксы dev warp (warp_routeta
 routing_rf_pref: 50
 # Telegram-маршруты (RT-TG-01, роль telegram): приоритет выше RF(50) и base(100).
 routing_telegram_pref: 25
+
+# --- Маршрутизация медиа-трафика через дополнительный туннель (опция) ---
+# Выключено по умолчанию: при false роль гарантированно убирает юниты,
+# маршруты и файлы. Включается в инвентаре (inventory.local.ini — вне git).
+media_egress_enabled: false
+media_egress_interface: awg2
+# Отдельная таблица БЕЗ default + правило: медиа-префиксы перехватываются
+# раньше РФ/WARP (50) и базового каскада (100), но позже Telegram (25).
+# Пустая таблица = автоматический фолбек в базовый каскад.
+media_egress_table: 41
+media_egress_rule_priority: 30
+# Watchdog дополнительного туннеля (аналогично awg1): период, backoff, порог
+# «фид маршрутов на месте» для восстановления после перезагрузки.
+media_egress_watchdog_interval_sec: 60
+media_egress_watchdog_random_delay_sec: 10
+media_egress_restart_backoff_start_sec: 1
+media_egress_restart_backoff_max_sec: 300
+media_egress_min_routes: 100
 
 # --- Маршрутизация трафика Telegram через awg1 (ТЗ RT-TG-01..RT-TG-04) ---
 # Пользовательские (инвентарные) переменные ТЗ; внутренние значения роли —

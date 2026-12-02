@@ -114,6 +114,60 @@
     group: root
     mode: "0644"
 
+# --- Дополнительный туннель медиа-трафика (опция media_egress_enabled) ---
+# Отдельный watchdog по образцу awg1: ping внутреннего адреса удалённой
+# стороны; при сбое маршруты снимаются (фолбек в базовый каскад) и сервис
+# перезапускается с экспоненциальным backoff.
+- name: Ветвь watchdog'а дополнительного туннеля (включено)
+  when: healthcheck_media_enabled | bool
+  block:
+    - name: Развернуть check-media.sh
+      ansible.builtin.template:
+        src: check-media.sh.j2
+        dest: "{{ healthcheck_media_script }}"
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Перезапустить таймеры health-check
+
+    - name: Развернуть systemd-юниты watchdog'а дополнительного туннеля
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "/etc/systemd/system/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - src: awg-watchdog-media.service.j2
+          dest: awg-watchdog-media.service
+        - src: awg-watchdog-media.timer.j2
+          dest: awg-watchdog-media.timer
+      notify: Перезапустить таймеры health-check
+
+- name: Ветвь watchdog'а дополнительного туннеля (выключено)
+  when: not healthcheck_media_enabled | bool
+  block:
+    - name: Проверить наличие юнита таймера медиа-туннеля
+      ansible.builtin.stat:
+        path: /etc/systemd/system/awg-watchdog-media.timer
+      register: healthcheck_media_timer_unit
+
+    - name: Остановить и отключить таймер медиа-туннеля
+      ansible.builtin.systemd:
+        name: awg-watchdog-media.timer
+        state: stopped
+        enabled: false
+      when: healthcheck_media_timer_unit.stat.exists
+
+    - name: Удалить артефакты watchdog'а медиа-туннеля
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ healthcheck_media_script }}"
+        - /etc/systemd/system/awg-watchdog-media.service
+        - /etc/systemd/system/awg-watchdog-media.timer
+
 - name: Применить отложенные handler'ы (daemon-reload таймеров) до старта
   ansible.builtin.meta: flush_handlers
 
@@ -126,3 +180,10 @@
     - awg-watchdog-warp.timer
     - awg-watchdog-awg1.timer
     - awg-watchdog-bgp.timer
+
+- name: Включить и запустить таймер watchdog'а медиа-туннеля
+  ansible.builtin.systemd:
+    name: awg-watchdog-media.timer
+    enabled: true
+    state: started
+  when: healthcheck_media_enabled | bool

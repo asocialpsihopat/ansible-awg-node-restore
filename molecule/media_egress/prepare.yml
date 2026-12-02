@@ -1,0 +1,143 @@
+---
+# Подготовка контейнера для роли media_egress:
+# 1) dummy-интерфейсы awg0 (клиенты) и awg2 (туннель) — правила и маршруты
+#    ссылаются на них по имени;
+# 2) shim'ы ip/ping/iptables: проверка политики без реального netfilter;
+# 3) mock awg-quick@.service — реальный туннель в контейнере не поднимается.
+- name: Подготовка
+  hosts: all
+  tasks:
+    - name: Обновить кэш apt (зависимости healthcheck)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 600
+
+    - name: Создать dummy-интерфейсы awg0 и awg2
+      ansible.builtin.command:
+        cmd: ip link add {{ item }} type dummy
+        creates: /sys/class/net/{{ item }}
+      loop:
+        - awg0
+        - awg2
+
+    - name: Поднять dummy-интерфейсы
+      ansible.builtin.command:
+        cmd: ip link set {{ item }} up
+      loop:
+        - awg0
+        - awg2
+      # Установка up идемпотентна, changed=True от ansible лжив.
+      changed_when: false
+
+    - name: Каталог тестовых shim'ов
+      ansible.builtin.file:
+        path: /usr/local/testbin
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Путь к реальному бинарю ip
+      ansible.builtin.command:
+        cmd: which ip
+      register: media_egress_ip_bin
+      changed_when: false
+
+    - name: Развернуть shim ip (делегирует реальному ip)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/ip
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          exec {{ media_egress_ip_bin.stdout }} "$@"
+
+    - name: Развернуть shim ping (режим в /tmp/fake-ping-mode)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/ping
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # ok (по умолчанию) — туннель жив; fail — сбой.
+          [ "$(cat /tmp/fake-ping-mode 2>/dev/null || echo ok)" = ok ] && exit 0
+          exit 1
+
+    - name: Развернуть shim iptables (журнал + эмуляция -C/-A/-D)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/iptables
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Тестовый shim: хранит нормализованные правила в
+          # /tmp/fake-iptables.rules, вызовы — в /tmp/fake-iptables.calls.
+          # Формат состояния: аргументы с -C (проверка существования правила).
+          echo "$*" >> /tmp/fake-iptables.calls
+          state=/tmp/fake-iptables.rules
+          touch "$state"
+          case " $* " in
+            *" -C "*)
+              grep -qxF -- "$*" "$state" ;;
+            *" -A "*|*" -I "*)
+              probe=$(echo "$*" | sed -e 's/ -A / -C /' -e 's/ -I FORWARD [0-9][0-9]* / -C FORWARD /')
+              grep -qxF -- "$probe" "$state" || echo "$probe" >> "$state"
+              exit 0 ;;
+            *" -D "*)
+              probe=$(echo "$*" | sed 's/ -D / -C /')
+              grep -vxF -- "$probe" "$state" > "$state.tmp" || true
+              mv "$state.tmp" "$state"
+              exit 0 ;;
+            *)
+              exit 0 ;;
+          esac
+
+    - name: Развернуть shim systemctl (журнал вызовов в /tmp/fake-systemctl.calls)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/systemctl
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo "$@" >> /tmp/fake-systemctl.calls
+          exit 0
+
+    - name: Развернуть shim awg (latest-handshakes)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/awg
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo "$@" >> /tmp/fake-awg.calls
+          case "$1" in
+            show) echo "peer-key-1 $(date +%s)" ;;
+            *) exit 0 ;;
+          esac
+
+    - name: Развернуть shim birdc (Established)
+      ansible.builtin.copy:
+        dest: /usr/local/testbin/birdc
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo "$@" >> /tmp/fake-birdc.calls
+          case "$1 $2" in
+            "show protocols")
+              echo "BIRD 2.16 ready."
+              echo "antifilter BGP --- up 2026-01-01 Established" ;;
+            *) exit 0 ;;
+          esac
+
+    - name: Развернуть mock-юнит awg-quick@.service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/awg-quick@.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Mock awg-quick для %i (только тесты)
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/bin/true
+
+    - name: Применить mock-юнит
+      ansible.builtin.systemd:
+        daemon_reload: true

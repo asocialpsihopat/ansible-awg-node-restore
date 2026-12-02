@@ -1,0 +1,12 @@
+[Unit]
+Description=Watchdog дополнительного туннеля медиа-трафика: ping + фолбек + рестарт с backoff
+After=network-online.target {{ media_egress_service }}.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ healthcheck_media_script }}
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

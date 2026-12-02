@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Снимает политику маршрутизации медиа-трафика: трафик возвращается в базовый
+# каскад (фолбек). Вызывается из PreDown конфига туннеля и из watchdog'а.
+# Идемпотентно.
+set -u
+. /etc/default/media-egress
+
+"$MEDIA_IP_BIN" rule del from all iif "$MEDIA_CLIENT_IFACE" lookup "$MEDIA_TABLE" priority "$MEDIA_PRIORITY" 2>/dev/null || true
+"$MEDIA_IP_BIN" route flush table "$MEDIA_TABLE" 2>/dev/null || true
+"$MEDIA_IPTABLES_BIN" -t nat -D POSTROUTING -s "$MEDIA_CLIENT_NET" -o "$MEDIA_IFACE" \
+    -j SNAT --to-source "$MEDIA_SOURCE_IP" 2>/dev/null || true
+"$MEDIA_IPTABLES_BIN" -D FORWARD -i "$MEDIA_IFACE" -o "$MEDIA_CLIENT_IFACE" \
+    -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || true

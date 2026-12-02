@@ -1,0 +1,21 @@
+---
+- name: Converge
+  hosts: all
+  # Molecule не подхватывает group_vars проекта автоматически (свой tmp-инвентарь),
+  # поэтому общие переменные подключаются явно.
+  vars_files:
+    - ../../group_vars/all/main.yml
+  pre_tasks:
+    - name: Тестовые переопределения (опция включена, фикстура конфига)
+      # set_fact выше play vars_files, иначе групповое media_egress_enabled=false
+      # перебило бы molecule host_vars.
+      ansible.builtin.set_fact:
+        media_egress_enabled: true
+        media_egress_conf_src: "{{ playbook_dir }}/files/awg2.conf"
+        healthcheck_ping_bin: /usr/local/testbin/ping
+        healthcheck_systemctl_bin: /usr/local/testbin/systemctl
+        healthcheck_awg_bin: /usr/local/testbin/awg
+        healthcheck_birdc_bin: /usr/local/testbin/birdc
+  roles:
+    - role: media_egress
+    - role: healthcheck

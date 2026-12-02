@@ -15,3 +15,11 @@
     - awg-watchdog-awg1.timer
     - awg-watchdog-bgp.timer
   listen: Перезапустить таймеры health-check
+
+- name: Перезапустить таймер watchdog'а медиа-туннеля
+  ansible.builtin.systemd:
+    name: awg-watchdog-media.timer
+    state: restarted
+    enabled: true
+  listen: Перезапустить таймеры health-check
+  when: healthcheck_media_enabled | bool

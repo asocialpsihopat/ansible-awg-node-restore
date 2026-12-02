@@ -7,6 +7,7 @@
 |---|---|---|
 | `awg-backup.tar.gz` | Бэкап `awg0` от установщика bivlked: клиентские ключи, **все параметры обфускации** (Jc, Jmin, Jmax, S1–S4, H1–H4, опц. I1–I5) | `~/secrets/ansible-vpn/awg-backup.tar.gz` |
 | `awg1.conf` | **Сырой конфиг клиента `awg1` с приватным ключом** (из секретов). **При деплое трансформируется**: удаляется DNS, добавляется `Table = off`, добавляются PostUp/PreDown с base cascade (rule 100, table 100) + MASQUERADE + FORWARD для подсети клиентов. ВСЕ параметры обфускации (Jc..I5, HeaderProtectionKey, ContentPaddingAddition, RandomTrailers и любые будущие) сохраняются verbatim. | `~/secrets/ansible-vpn/awg1.conf` |
+| `awg2.conf` | **Сырой конфиг клиента дополнительного туннеля** (опция `media_egress_enabled`), с приватным ключом и PSK. **При деплое трансформируется**: удаляются DNS и прежние `Table`, добавляется `Table = off`, добавляются PostUp/PreDown применения/снятия политики; параметры обфускации — verbatim. | `~/secrets/ansible-vpn/awg2.conf` |
 | `awgram.db` | Опциональный бэкап SQLite-базы бота | `~/secrets/ansible-vpn/awgram.db` |
 
 ## Как подготовить артефакты (миграция со старого сервера)
@@ -39,6 +40,7 @@
    ```bash
    ln -s ~/secrets/ansible-vpn/awg-backup.tar.gz files/awg-backup.tar.gz
    ln -s ~/secrets/ansible-vpn/awg1.conf        files/awg1.conf
+   ln -s ~/secrets/ansible-vpn/awg2.conf        files/awg2.conf   # при media_egress_enabled
    ln -s ~/secrets/ansible-vpn/awgram.db        files/awgram.db
    ```
 

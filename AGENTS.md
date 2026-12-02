@@ -14,9 +14,10 @@ Telegram-бот `awgram`. Предназначен для публикации
 в публичном репозитории GitHub (этапы: локально → Forgejo → GitHub).
 
 Порядок ролей в `site.yml` (не менять без явной причины):
-`amneziawg` → `telegram` → `awg_client` → `warp` → `dnsmasq` → `healthcheck` → `awgram`.
+`amneziawg` → `telegram` → `awg_client` → `warp` → `dnsmasq` → `media_egress` → `healthcheck` → `awgram`.
 Отдельной роли `routing` нет: базовый каскад RT-01..RT-07 реализован через
-PostUp/PreDown в `awg1.conf` и `warp.conf`, маршруты Telegram — в роли `telegram`.
+PostUp/PreDown в `awg1.conf` и `warp.conf`, маршруты Telegram — в роли `telegram`,
+опциональный медиа-туннель — в роли `media_egress` (по умолчанию выключен).
 
 ## Критические инварианты (нарушение = провал задачи)
 
@@ -39,7 +40,7 @@ PostUp/PreDown в `awg1.conf` и `warp.conf`, маршруты Telegram — в �
    **без переписывания логики**.
 4. **Тесты обязательны (раздел 5 ТЗ).** `ansible-lint` + `yamllint` без ошибок; Molecule
    (Docker, Debian 13) с `converge.yml` и `pytest-testinfra` для ролей
-   `awg_client`, `warp`, `routing`, `dnsmasq`, `healthcheck`, `awgram`; тест
+   `awg_client`, `warp`, `media_egress`, `dnsmasq`, `healthcheck`, `awgram`; тест
    идемпотентности (второй прогон → `changed=0`, кроме таймеров). Для роли `amneziawg`
    полный Molecule невозможен (ядро/ребуты) — линтинг + `--check`-режим + ручные
    acceptance-тесты (это ограничение задокументировано в README, не обходить молча).
@@ -52,7 +53,7 @@ PostUp/PreDown в `awg1.conf` и `warp.conf`, маршруты Telegram — в �
 ```bash
 ansible-lint site.yml roles/     # линтер плейбуков/ролей
 yamllint .                       # линтер YAML
-molecule test -s routing         # тесты роли (awg_client|warp|routing|dnsmasq|healthcheck|awgram)
+molecule test -s routing         # тесты роли (awg_client|warp|media_egress|routing|dnsmasq|healthcheck|awgram)
 pytest tests/                    # юнит-тесты проекта (включая test_secrets.py)
 ansible-playbook site.yml --syntax-check
 pre-commit run --all-files       # все ворота разом

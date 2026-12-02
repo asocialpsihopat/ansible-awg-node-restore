@@ -1,0 +1,232 @@
+---
+# Роль media_egress — дополнительный туннель для медиа-трафика (опция
+# media_egress_enabled). Включённая ветвь деплоит конфиг и политику,
+# выключенная — гарантированно снимает всё (юниты, маршруты, файлы).
+
+- name: Assert — задан внутренний адрес удалённой стороны туннеля
+  ansible.builtin.assert:
+    that:
+      - media_egress_probe_ip | length > 0
+    fail_msg: >-
+      Не задан media_egress_probe_ip (внутренний адрес удалённой стороны
+      дополнительного туннеля) — критерий живости watchdog'а нереализуем.
+  when: media_egress_enabled | bool
+
+- name: Assert — таблица и приоритет не конфликтуют с базовым каскадом
+  ansible.builtin.assert:
+    that:
+      - media_egress_table not in [0, 253, 254, 255]
+      - media_egress_table != routing_base_table | default(100)
+      - media_egress_table != routing_rf_table | default(200)
+      - media_egress_rule_priority > routing_telegram_pref | default(25)
+      - media_egress_rule_priority < routing_rf_pref | default(50)
+    fail_msg: >-
+      Таблица/приоритет медиа-туннеля конфликтуют с базовым каскадом:
+      таблица не должна совпадать с base ({{ routing_base_table | default(100) }})
+      или RF ({{ routing_rf_table | default(200) }}), приоритет должен быть
+      между Telegram ({{ routing_telegram_pref | default(25) }}) и
+      RF ({{ routing_rf_pref | default(50) }}).
+  when: media_egress_enabled | bool
+
+- name: Ветвь включённой политики (media_egress_enabled)
+  when: media_egress_enabled | bool
+  block:
+    - name: Проверить наличие конфига-источника на контроллере
+      ansible.builtin.stat:
+        path: "{{ media_egress_conf_src }}"
+      delegate_to: localhost
+      become: false
+      register: media_egress_conf_src_stat
+
+    - name: Assert — конфиг-источник существует
+      ansible.builtin.assert:
+        that:
+          - media_egress_conf_src_stat.stat.exists
+          - media_egress_conf_src_stat.stat.size | int > 0
+        fail_msg: >-
+          Не найден {{ media_egress_conf_src }}. Создайте симлинк из
+          ~/secrets/ansible-vpn/awg2.conf (см. files/README.md).
+
+    - name: Прочитать исходный конфиг туннеля
+      # no_log: содержимое — приватный ключ; при -vvv он не должен попасть в лог.
+      ansible.builtin.slurp:
+        src: "{{ media_egress_conf_src }}"
+      delegate_to: localhost
+      become: false
+      register: media_egress_conf_src_slurp
+      no_log: true
+
+    - name: Зафиксировать содержимое конфига и внутренний адрес источника
+      ansible.builtin.set_fact:
+        media_egress_conf_content: "{{ media_egress_conf_src_slurp.content | b64decode }}"
+        media_egress_source_ip: >-
+          {{ media_egress_conf_src_slurp.content | b64decode
+             | regex_findall('^Address\s*=\s*([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)', multiline=True)
+             | first | default('', true) }}
+      no_log: true
+
+    - name: Assert — в конфиге есть Address (источник NAT) и Endpoint
+      ansible.builtin.assert:
+        that:
+          - media_egress_source_ip | length > 0
+          - media_egress_conf_content is search('^Endpoint\s*=', multiline=True)
+        fail_msg: >-
+          В {{ media_egress_conf_src }} нет строки Address = <ip>/<mask> или
+          Endpoint = host:port: политика NAT и живость туннеля нереализуемы.
+
+    - name: Создать каталог конфигов
+      ansible.builtin.file:
+        path: "{{ media_egress_conf_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Развернуть конфиг туннеля (Table=off, PostUp/PreDown, обфускация verbatim)
+      ansible.builtin.template:
+        src: awg2.conf.j2
+        dest: "{{ media_egress_conf_dest }}"
+        owner: root
+        group: root
+        mode: "{{ media_egress_conf_mode }}"
+      notify: Перезапустить сервис media_egress
+
+    - name: Проверить развёрнутый конфиг
+      when: not ansible_check_mode
+      block:
+        - name: Прочитать развёрнутый конфиг
+          ansible.builtin.slurp:
+            src: "{{ media_egress_conf_dest }}"
+          register: media_egress_conf_deployed
+          no_log: true
+
+        - name: Параметры развёрнутого конфига
+          ansible.builtin.stat:
+            path: "{{ media_egress_conf_dest }}"
+          register: media_egress_conf_deployed_stat
+
+        - name: Assert — конфиг соответствует требованиям
+          ansible.builtin.assert:
+            that:
+              - (media_egress_conf_deployed.content | b64decode) | length > 0
+              - (media_egress_conf_deployed.content | b64decode) is search('^Table\s*=\s*off', multiline=True)
+              - (media_egress_conf_deployed.content | b64decode) is search('^PostUp\s*=\s*' ~ media_egress_apply_script, multiline=True)
+              - (media_egress_conf_deployed.content | b64decode) is search('^PreDown\s*=\s*' ~ media_egress_withdraw_script, multiline=True)
+              - (media_egress_conf_deployed.content | b64decode) is not search('^DNS\s*=', multiline=True)
+              - media_egress_conf_deployed_stat.stat.mode == '0600'
+              - media_egress_conf_deployed_stat.stat.pw_name == 'root'
+            fail_msg: >-
+              Развёрнутый {{ media_egress_conf_dest }} не соответствует
+              требованиям: нужен Table = off, PostUp/PreDown, без DNS,
+              права 0600 и владелец root.
+
+    - name: Создать каталог списка префиксов
+      ansible.builtin.file:
+        path: "{{ media_egress_prefix_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Развернуть список медиа-префиксов
+      ansible.builtin.copy:
+        src: "{{ media_egress_prefixes_src }}"
+        dest: "{{ media_egress_prefix_file }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Перезапустить сервис media_egress
+
+    - name: Развернуть скрипты применения и снятия политики
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - src: media-egress-apply.sh.j2
+          dest: "{{ media_egress_apply_script }}"
+        - src: media-egress-withdraw.sh.j2
+          dest: "{{ media_egress_withdraw_script }}"
+      notify: Перезапустить сервис media_egress
+
+    - name: Развернуть окружение политики /etc/default/media-egress
+      ansible.builtin.template:
+        src: media-egress.env.j2
+        dest: /etc/default/media-egress
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Перезапустить сервис media_egress
+
+    - name: Создать каталог drop-in для упорядочивания запуска туннеля
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ media_egress_service }}.service.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Развернуть drop-in — старт после серверного интерфейса awg0
+      # apply-скрипт создаёт правило `iif <клиентский интерфейс>`: интерфейс
+      # должен существовать к моменту PostUp, иначе `ip rule add` падает и
+      # awg-quick завершается с ошибкой. Поэтому — Wants+After на awg0.
+      ansible.builtin.copy:
+        content: |
+          [Unit]
+          Description=Упорядочить дополнительный туннель после серверного интерфейса
+          After=awg-quick@{{ media_egress_client_interface }}.service
+          Wants=awg-quick@{{ media_egress_client_interface }}.service
+        dest: "/etc/systemd/system/{{ media_egress_service }}.service.d/10-after-client-interface.conf"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Перезапустить сервис media_egress
+
+    - name: Применить отложенные handler'ы до старта сервиса
+      ansible.builtin.meta: flush_handlers
+
+    - name: Включить и запустить сервис туннеля
+      ansible.builtin.systemd:
+        name: "{{ media_egress_service }}"
+        enabled: true
+        state: started
+
+- name: Ветвь выключенной политики (media_egress_enabled=false)
+  when: not media_egress_enabled | bool
+  block:
+    - name: Собрать факты о сервисах
+      ansible.builtin.service_facts:
+
+    - name: Остановить и отключить сервис туннеля
+      ansible.builtin.systemd:
+        name: "{{ media_egress_service }}"
+        state: stopped
+        enabled: false
+      when: (media_egress_service ~ '.service') in ansible_facts.services
+
+    - name: Проверить наличие скрипта снятия политики
+      ansible.builtin.stat:
+        path: "{{ media_egress_withdraw_script }}"
+      register: media_egress_withdraw_stat
+
+    - name: Снять политику (фолбек в базовый каскад)
+      # command: снять правило/таблицу/NAT умеет только развёрнутый скрипт;
+      # идиоматичного модуля для ip rule/route и SNAT в Ansible нет.
+      ansible.builtin.command:
+        cmd: "{{ media_egress_withdraw_script }}"
+      when: media_egress_withdraw_stat.stat.exists
+      changed_when: true
+
+    - name: Удалить артефакты отключённой опции
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ media_egress_apply_script }}"
+        - "{{ media_egress_withdraw_script }}"
+        - /etc/default/media-egress
+        - "{{ media_egress_prefix_dir }}"
+        - "{{ media_egress_conf_dest }}"
+        - "/etc/systemd/system/{{ media_egress_service }}.service.d"
