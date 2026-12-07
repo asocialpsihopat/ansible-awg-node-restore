@@ -79,6 +79,9 @@ warp_bird_service: bird
 # Ожидание Established при первом запуске (BGP-сессия поднимается не сразу).
 warp_bird_wait_retries: 6
 warp_bird_wait_delay_sec: 10
+# birdc ставится пакетом bird2 в /usr/sbin (не /usr/bin). Вынесен в переменную
+# ради тестируемости: Molecule подменяет shim'ом в /usr/local/testbin.
+warp_birdc_bin: /usr/sbin/birdc
 
 # RF-маршрутизация: приоритет правила (менше base=100, чтобы РФ перехватывался раньше).
 warp_rf_pref: "{{ routing_rf_pref | default(50) }}"

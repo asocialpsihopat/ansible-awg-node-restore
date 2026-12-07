@@ -28,6 +28,33 @@
       - wireguard-tools
     state: present
 
+# Предусловие деплоя: скрипты вызывают бинари по абсолютным путям, а stderr в
+# них подавлен. Ошибка в пути (пример: birdc в /usr/bin вместо /usr/sbin)
+# иначе всплывает только в таймере через STATUS=degraded и вечный failed-юнит.
+- name: Собрать факты о бинарях, которые вызывают скрипты health-check
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: >-
+    {{ [healthcheck_ping_bin, healthcheck_systemctl_bin, healthcheck_awg_bin]
+       + ([healthcheck_birdc_bin] if (healthcheck_bgp_enabled | bool) else []) }}
+  register: healthcheck_required_bin_facts
+  when: not ansible_check_mode
+
+- name: Assert — бинари health-check существуют и исполняемы
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.executable
+    fail_msg: >-
+      Бинарь {{ item.item }} не найден или не исполняем на целевом хосте.
+      Проверьте путь в defaults роли healthcheck: раскладка пакетов Debian
+      (например, birdc из bird2 — /usr/sbin/birdc).
+    quiet: true
+  loop: "{{ healthcheck_required_bin_facts.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not ansible_check_mode
+
 - name: Создать каталоги для библиотеки и состояния health-check
   ansible.builtin.file:
     path: "{{ item }}"

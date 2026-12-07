@@ -26,6 +26,8 @@ provisioner:
         # BGP-сессия в контейнере не поднимается (mock bird): не ждём 60 с.
         warp_bird_wait_retries: 1
         warp_bird_wait_delay_sec: 1
+        # birdc shim для тестов (реальный bird2 в контейнере не запущен).
+        warp_birdc_bin: /usr/local/testbin/birdc
         # wgcf не скачивается из сети: фикстурный бинарь из prepare.yml.
         warp_wgcf_url: file:///usr/local/share/wgcf-fixture
         # sha256 фикстуры molecule/warp/files/wgcf-fixture (см. tests/README).

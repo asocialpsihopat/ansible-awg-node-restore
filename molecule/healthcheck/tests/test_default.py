@@ -395,3 +395,22 @@ def test_bgp_skip_when_feed_disabled(host, clean_state):
     result = _sh(host, f"HC_ENV={env} /usr/local/bin/check-bgp.sh")
     assert result.rc == 0
     assert "STATUS=skip component=bgp" in result.stdout
+
+
+def test_bgp_missing_birdc_reports_diagnostic(host, clean_state):
+    """Отсутствие бинаря birdc — дефект деплоя, а не «сессия недоступна».
+
+    Регрессия: healthcheck_birdc_bin указывал на /usr/bin/birdc, а bird2 в
+    Debian ставит birdc в /usr/sbin. stderr вызова подавлен, поэтому ошибка
+    маскировалась под state=unavailable и юнит был failed с установки.
+    """
+    env = "/tmp/awg-health-bgp-nobin.env"
+    _sh(
+        host,
+        "sed 's#^BIRDC_BIN=.*#BIRDC_BIN=/nonexistent/birdc#' "
+        "/etc/default/awg-health > " + env,
+    )
+    result = _sh(host, f"HC_ENV={env} /usr/local/bin/check-bgp.sh")
+    assert result.rc == 1
+    assert "STATUS=degraded component=bgp detail=birdc-not-found" in result.stdout
+    assert "state=unavailable" not in result.stdout

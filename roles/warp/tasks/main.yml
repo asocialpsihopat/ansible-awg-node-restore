@@ -220,12 +220,31 @@
   when: warp_bird_feed_enabled | bool
   # Гарантирует загрузку нового конфига ДО проверки BGP-сессии.
 
-- name: Проверить Established BGP-сессии (наблюдаемость WR-02)
+- name: Проверить наличие birdc до проверки сессии (WR-02)
   when: warp_bird_feed_enabled | bool
+  ansible.builtin.stat:
+    path: "{{ warp_birdc_bin }}"
+  register: warp_birdc_stat
+
+- name: Assert — путь birdc верен для пакета bird2 (Debian, /usr/sbin/birdc)
+  when: warp_bird_feed_enabled | bool
+  ansible.builtin.assert:
+    that:
+      - warp_birdc_stat.stat.exists
+      - warp_birdc_stat.stat.executable
+    fail_msg: >-
+      {{ warp_birdc_bin }} не найден или не исполняем. bird2 в Debian ставит
+      birdc в /usr/sbin; проверьте warp_birdc_bin.
+    quiet: true
+
+- name: Проверить Established BGP-сессии (наблюдаемость WR-02)
+  # В check-режиме пропускаем: command в check-режиме не исполняется, stdout
+  # пуст, и until привёл бы к 6 «retries» на ровном месте.
+  when: warp_bird_feed_enabled | bool and not ansible_check_mode
   ansible.builtin.command:
     # BIRD 2.x: `show protocol <name>` (singular) — эффективнее.
     # Работает после перезапуска BIRD с применённым конфигом.
-    cmd: birdc show protocol antifilter
+    cmd: "{{ warp_birdc_bin }} show protocol antifilter"
   register: warp_bird_protocols
   changed_when: false
   failed_when: false
@@ -237,8 +256,6 @@
   environment:
     PATH: "/usr/local/testbin:{{ ansible_env.PATH }}"
   # Обоснование command: birdc — штатный CLI BIRD, модуля нет.
-  # failed_when: false + until — идемпотентное ожидание; после всех ретраев
-  # задача не упадёт, а просто продолжит плейбук (rescue не нужен).
 
 - name: Отключить BIRD, если фид выключен (гарантированная очистка)
   ansible.builtin.systemd:

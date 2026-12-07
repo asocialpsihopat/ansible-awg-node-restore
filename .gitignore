@@ -24,7 +24,6 @@ vault-pass.txt
 # --- Локальные настройки ---
 inventory.local.ini
 inventory.local
-host_vars/*/local.yml
 group_vars/all/local.yml
 *.local.yml
 !.example.local.yml
@@ -57,3 +56,5 @@ pre-commit.log
 *.swp
 *~
 .DS_Store
+
+host_vars/entry-server.yml

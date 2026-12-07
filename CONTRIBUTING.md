@@ -39,6 +39,7 @@ gitleaks в `.pre-commit-config.yaml` — обоснование в коммен
 | `files/awgram.db` | База бота | `~/secrets/ansible-vpn/awgram.db` → симлинк | `.gitignore` |
 | `vault-pass*` | Пароль ansible-vault | вне репо, вне симлинков | `.gitignore` |
 | `inventory.local.ini` | Реальный адрес/пользователь VPS, `awg1_internal_ip`, `dnsmasq_add_subnet` | локально | `.gitignore` |
+| `host_vars/*` | Хостом-специфичные настройки (`media_egress_enabled`, `media_egress_probe_ip` и т.п.) | локально | `.gitignore` |
 | `dnsmasq/dnsmasq.conf` (в secrets) | Эталон конфигурации резолвера старого VPS | `~/secrets/ansible-vpn/dnsmasq/dnsmasq.conf` | вне репо; роль шаблонизирует 6 директив, файл не копируется |
 | `.venv/` | Окружение (не секрет, но мусор) | локально | `.gitignore` |
 

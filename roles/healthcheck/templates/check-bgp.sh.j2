@@ -30,8 +30,16 @@ if [ "${BGP_ENABLED:-1}" != "1" ]; then
     exit 0
 fi
 
-# Тестовый shim birdc в /usr/local/testbin/birdc (Molecule).
-export PATH="/usr/local/testbin:${PATH}"
+# Диагностика вместо молчаливого "command not found": stderr вызова birdc
+# ниже подавляется, поэтому отсутствие бинаря выглядело как state=unavailable
+# (реальный случай: bird2 в Debian кладёт birdc в /usr/sbin, а не /usr/bin).
+# Тестовый shim (Molecule) подставляется через healthcheck_birdc_bin, PATH не
+# трогаем — тестовая инфраструктура не должна протекать в production.
+if [ -z "${BIRDC_BIN:-}" ] || [ ! -x "$BIRDC_BIN" ]; then
+    hc_prom_write bgp 0
+    hc_log degraded bgp detail=birdc-not-found bin="${BIRDC_BIN:-<unset>}"
+    exit 1
+fi
 
 bgp_state() {
     # Печатает состояние протокола: established | <state> | unavailable.

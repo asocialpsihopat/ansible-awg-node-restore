@@ -38,10 +38,29 @@ def test_telegram_timer_enabled_and_active(host):
     assert timer.is_running
 
 
-def test_telegram_service_active(host):
-    # Юнит статический (без [Install]): запускается таймером и ExecStartPost,
-    # enabled не проверяем — только активность (oneshot + RemainAfterExit).
-    assert host.service("awg-telegram-route").is_running
+def test_telegram_service_runs_and_exits_successfully(host):
+    # oneshot без RemainAfterExit: после прогона юнит неактивен, но успешен
+    # (именно это позволяет таймеру с OnUnitActiveSec взводиться заново).
+    host.run("systemctl start awg-telegram-route.service")
+    result = host.run("systemctl show -p Result --value awg-telegram-route.service")
+    assert result.stdout.strip() == "success", result.stdout
+
+
+def test_telegram_service_is_not_remain_after_exit(host):
+    # RemainAfterExit=yes + OnUnitActiveSec: таймер навсегда застревает
+    # (NextElapseUSecMonotonic=infinity), список CIDR Telegram не обновляется
+    # после загрузки (RT-TG-03). Прямое поведенческое воспроизведение зависит
+    # от гонки активации при загрузке, поэтому проверяем инвариант юнита и
+    # состояние таймера (см. также tests/test_healthcheck_paths.py).
+    result = host.run(
+        "systemctl show -p RemainAfterExit --value awg-telegram-route.service"
+    )
+    assert result.stdout.strip() == "no", result.stdout
+    next_elapse = host.run(
+        "systemctl show -p NextElapseUSecMonotonic --value awg-telegram-route.timer"
+    ).stdout.strip()
+    assert "infinity" not in next_elapse, next_elapse
+
 
 
 def test_telegram_dropin_present(host):

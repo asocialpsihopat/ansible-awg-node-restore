@@ -9,6 +9,10 @@ After=network-online.target awg-quick@awg1.service
 Wants=network-online.target
 
 [Service]
+# RemainAfterExit здесь НЕЛЬЗЯ: таймер использует OnUnitActiveSec, а он
+# перевооружается только на новую активацию юнита. С RemainAfterExit=yes
+# сервис навсегда остаётся active (exited), systemd ставит
+# NextElapseUSecMonotonic=infinity, и список CIDR Telegram перестаёт
+# обновляться (RT-TG-03). ExecStop у юнита нет, состояние терять нечего.
 Type=oneshot
-RemainAfterExit=yes
 ExecStart={{ telegram_script_path }} up

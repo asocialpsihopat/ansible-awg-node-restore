@@ -29,7 +29,11 @@ healthcheck_awg_bin: /usr/bin/awg
 healthcheck_bgp_enabled: "{{ warp_bird_feed_enabled | default(true) | bool }}"
 healthcheck_bgp_interval_sec: 300
 healthcheck_bgp_random_delay_sec: 30
-healthcheck_birdc_bin: /usr/bin/birdc
+# birdc ставится пакетом bird2 в /usr/sbin (проверка: `dpkg -S /usr/sbin/birdc`
+# → `bird2: /usr/sbin/birdc`). Путь закреплён тестом tests/test_healthcheck_paths.py:
+# при /usr/bin/birdc скрипт молча получал "command not found" и вечно писал
+# STATUS=degraded state=unavailable.
+healthcheck_birdc_bin: /usr/sbin/birdc
 healthcheck_bgp_protocol: antifilter
 # Таблица, которую наполняет BIRD (роль warp; kernel table в bird.conf).
 healthcheck_bgp_table: "{{ routing_rf_table | default(200) }}"

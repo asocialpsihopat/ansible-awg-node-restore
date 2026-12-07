@@ -94,9 +94,14 @@
     - name: Запустить awg-telegram-route.service (применить маршруты сейчас)
       # Юнит статический (запускается таймером и ExecStartPost), поэтому
       # enabled не требуется — только старт для немедленного применения.
+      # changed_when=false: oneshot без RemainAfterExit после каждого прогона
+      # неактивен, и systemd-модуль всегда сообщал бы changed. Скрипт
+      # идемпотентен (ip route replace), фактического дрейфа нет — иначе
+      # ломается тест идемпотентности (TST-04).
       ansible.builtin.systemd:
         name: "{{ telegram_service_name }}.service"
         state: started
+      changed_when: false
 
     - name: Включить и запустить awg-telegram-route.timer
       ansible.builtin.systemd:
